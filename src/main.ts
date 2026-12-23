@@ -1,0 +1,128 @@
+import { TargetDummyManager } from './combat/TargetDummyManager';
+import { EngineHost } from './core/EngineHost';
+import { ErrorDisplay } from './core/ErrorDisplay';
+import { EventBus } from './core/EventBus';
+import { InputManager } from './input/InputManager';
+import { KeyboardMouseProvider } from './input/KeyboardMouseProvider';
+import { TouchInputProvider } from './input/TouchInputProvider';
+import { PlayerController } from './player/PlayerController';
+import { MobileControlsOverlay } from './ui/MobileControlsOverlay';
+import { ShootingController } from './weapons/ShootingController';
+import { DesertMapBuilder } from './world/DesertMapBuilder';
+
+function formatErrorDetail(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+function detectTouchDevice(): boolean {
+  return (
+    'ontouchstart' in window ||
+    navigator.maxTouchPoints > 0 ||
+    window.matchMedia('(pointer: coarse)').matches
+  );
+}
+
+function bootstrap(): void {
+  const errorDisplay = new ErrorDisplay(document);
+  const eventBus = new EventBus();
+
+  const canvasElement = document.getElementById('game-canvas');
+  if (!(canvasElement instanceof HTMLCanvasElement)) {
+    errorDisplay.show(
+      'Oyun Ekranı Bulunamadı',
+      '3D sahneyi çizecek HTML canvas öğesi sayfada bulunamadı.',
+      '#game-canvas öğesi eksik.',
+    );
+    return;
+  }
+
+  eventBus.on('engine:error', ({ title, message, detail }) => {
+    errorDisplay.show(title, message, detail);
+  });
+
+  let host: EngineHost | null = null;
+  let desertMap: DesertMapBuilder | null = null;
+  let dummies: TargetDummyManager | null = null;
+  let controlsOverlay: MobileControlsOverlay | null = null;
+  let inputManager: InputManager | null = null;
+  let player: PlayerController | null = null;
+  let shooting: ShootingController | null = null;
+  let unsubscribeLoop: (() => void) | null = null;
+
+  const cleanup = (): void => {
+    unsubscribeLoop?.();
+    unsubscribeLoop = null;
+    shooting?.dispose();
+    shooting = null;
+    player?.dispose();
+    player = null;
+    inputManager?.dispose();
+    inputManager = null;
+    controlsOverlay?.dispose();
+    controlsOverlay = null;
+    dummies?.dispose();
+    dummies = null;
+    desertMap?.dispose();
+    desertMap = null;
+    host?.dispose();
+    host = null;
+    eventBus.clear();
+  };
+
+  try {
+    host = new EngineHost({
+      canvas: canvasElement,
+      eventBus,
+    });
+    desertMap = new DesertMapBuilder(host.scene, undefined, false);
+    dummies = new TargetDummyManager(host.scene);
+    controlsOverlay = new MobileControlsOverlay(document.body);
+
+    const keyboardMouse = new KeyboardMouseProvider({
+      canvas: canvasElement,
+      onPointerLockChange: (locked) => {
+        controlsOverlay?.setPointerLocked(locked);
+      },
+    });
+    const touchProvider = new TouchInputProvider(controlsOverlay.elements);
+    inputManager = new InputManager([keyboardMouse, touchProvider]);
+
+    player = new PlayerController({
+      scene: host.scene,
+      inputManager,
+      isTouchDevice: detectTouchDevice(),
+    });
+
+    shooting = new ShootingController({
+      scene: host.scene,
+      player,
+      inputManager,
+      overlay: controlsOverlay,
+      dummies,
+    });
+
+    unsubscribeLoop = host.loop.subscribe((deltaSeconds) => {
+      player?.update(deltaSeconds);
+      shooting?.update(deltaSeconds);
+      inputManager?.endFrame();
+    });
+
+    host.start();
+  } catch (error: unknown) {
+    cleanup();
+    errorDisplay.show(
+      '3D Motor Başlatılamadı',
+      'Babylon.js grafik motoru bu tarayıcıda başlatılırken bir hata oluştu.',
+      formatErrorDetail(error),
+    );
+    return;
+  }
+
+  window.addEventListener('pagehide', cleanup);
+  window.addEventListener('beforeunload', cleanup);
+}
+
+bootstrap();

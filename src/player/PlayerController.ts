@@ -1,0 +1,223 @@
+import { UniversalCamera } from '@babylonjs/core/Cameras/universalCamera';
+import '@babylonjs/core/Collisions/collisionCoordinator';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Scene } from '@babylonjs/core/scene';
+import { DEFAULT_PLAYER_CONFIG, PlayerConfig } from '../data/player.data';
+import { InputManager } from '../input/InputManager';
+import { clampPitch, resolveMoveSpeed } from './PlayerState';
+
+export interface PlayerControllerOptions {
+  scene: Scene;
+  inputManager: InputManager;
+  config?: PlayerConfig;
+  isTouchDevice?: boolean;
+}
+
+/**
+ * Aşama 1.3: Birinci Şahıs (FPS) Oyuncu Kontrolcüsü.
+ * - Göz hizasında UniversalCamera kullanır.
+ * - scene.collisionsEnabled, ellipsoid ve applyGravity ile çarpışma + yerçekimini yönetir.
+ * - Ortak InputManager üzerinden hem masaüstü (WASD + Pointer Lock) hem mobil (Multi-Touch) çalışır.
+ * - Render döngüsünde sıfır gereksiz Vector3 tahsisi yapar.
+ */
+export class PlayerController {
+  public readonly camera: UniversalCamera;
+
+  private readonly scene: Scene;
+  private readonly inputManager: InputManager;
+  private readonly config: PlayerConfig;
+  private readonly isTouchDevice: boolean;
+
+  // Render döngüsünde yeniden kullanılan (zero-allocation) vektörler
+  private readonly forwardVec = new Vector3();
+  private readonly rightVec = new Vector3();
+  private readonly moveVec = new Vector3();
+
+  private currentEllipsoidY: number;
+  private verticalVelocity = -0.35;
+  private lastPositionY: number;
+  private grounded = true;
+  private airborneFrames = 0;
+  private lastMoveRatio = 0;
+  private lastCrouching = false;
+  private disposed = false;
+
+  constructor(options: PlayerControllerOptions) {
+    this.scene = options.scene;
+    this.inputManager = options.inputManager;
+    this.config = options.config ?? DEFAULT_PLAYER_CONFIG;
+    this.isTouchDevice = options.isTouchDevice ?? false;
+
+    // Sahne genelinde çarpışmayı aç; dikey ivmeyi deltaTime ile yönettiğimiz için
+    // scene.gravity yalnızca hafif zemin tutma değeri taşır (zıplamayı bastırmaz).
+    this.scene.collisionsEnabled = true;
+    this.scene.gravity = new Vector3(0, -0.02, 0);
+
+    // Açık başlangıç noktasında, göz hizasında UniversalCamera
+    const spawn = this.config.spawnPosition;
+    this.camera = new UniversalCamera(
+      'fps-player-camera',
+      new Vector3(spawn.x, spawn.y, spawn.z),
+      this.scene,
+    );
+    this.camera.setTarget(
+      new Vector3(
+        this.config.spawnTarget.x,
+        this.config.spawnTarget.y,
+        this.config.spawnTarget.z,
+      ),
+    );
+
+    // Varsayılan Babylon ok tuşu/sürükleme girişlerini kapat; tüm kontrol InputManager'dan gelir
+    this.camera.inputs.clear();
+    this.camera.inertia = 0;
+    this.camera.fov = this.config.fovRadians;
+    this.camera.minZ = 0.12;
+    this.camera.maxZ = 380;
+
+    // Harita ölçeğine uygun çarpışma kapsülü (ellipsoid) ve yerçekimi
+    this.currentEllipsoidY = this.config.ellipsoid.y;
+    this.camera.ellipsoid = new Vector3(
+      this.config.ellipsoid.x,
+      this.currentEllipsoidY,
+      this.config.ellipsoid.z,
+    );
+    this.camera.ellipsoidOffset = new Vector3(0, -0.15, 0);
+    this.camera.checkCollisions = true;
+    this.camera.applyGravity = true;
+    this.camera.needMoveForGravity = true;
+
+    this.lastPositionY = this.camera.position.y;
+    this.scene.activeCamera = this.camera;
+  }
+
+  public update(deltaSeconds: number): void {
+    if (this.disposed || deltaSeconds <= 0) {
+      return;
+    }
+
+    const input = this.inputManager.getState();
+
+    // 1. Kamera bakış dönüşü (yaw & sınırlı pitch)
+    const lookSensitivity = this.isTouchDevice
+      ? this.config.touchLookSensitivity
+      : this.config.mouseSensitivity;
+
+    if (input.lookDeltaX !== 0 || input.lookDeltaY !== 0) {
+      this.camera.rotation.y += input.lookDeltaX * lookSensitivity;
+      this.camera.rotation.x = clampPitch(
+        this.camera.rotation.x + input.lookDeltaY * lookSensitivity,
+        this.config.maxPitchRadians,
+      );
+    }
+
+    // 2. Zemin kontrolü (zıplama başlangıç karelerini atlayarak inişi algıla)
+    const dy = this.camera.position.y - this.lastPositionY;
+    if (!this.grounded) {
+      this.airborneFrames += 1;
+      if (this.airborneFrames > 2 && this.verticalVelocity <= 0 && Math.abs(dy) < 0.012) {
+        this.grounded = true;
+        this.verticalVelocity = -0.35;
+      }
+    } else if (dy < -0.04) {
+      // Platformdan/rampadan aşağı adım atıldığında havaya geçiş
+      this.grounded = false;
+      this.airborneFrames = 3;
+    }
+
+    // 3. Çömelme geçişi (ellipsoid yüksekliği yumuşakça alçalır/yükselir)
+    const standingHalfH = this.config.ellipsoid.y;
+    const crouchHalfH =
+      standingHalfH * (this.config.crouchEyeHeight / this.config.standingEyeHeight);
+    const targetHalfH = input.crouch ? crouchHalfH : standingHalfH;
+    const lerpFactor = Math.min(1, deltaSeconds * this.config.crouchTransitionSpeed);
+    const nextHalfH =
+      this.currentEllipsoidY + (targetHalfH - this.currentEllipsoidY) * lerpFactor;
+
+    if (Math.abs(nextHalfH - this.currentEllipsoidY) > 0.0005) {
+      const heightDiff = nextHalfH - this.currentEllipsoidY;
+      this.currentEllipsoidY = nextHalfH;
+      this.camera.ellipsoid.y = this.currentEllipsoidY;
+      if (heightDiff > 0) {
+        this.camera.position.y += heightDiff;
+      }
+    }
+
+    // 4. Zıplama (yerdeyken ve çömelmemişken gerçek deltaTime dikey itişi)
+    if (input.jump && this.grounded && !input.crouch) {
+      this.verticalVelocity = this.config.jumpImpulse;
+      this.grounded = false;
+      this.airborneFrames = 0;
+    }
+
+    // Dikey yerçekimi ivmelenmesi (FPS'ten bağımsız)
+    if (!this.grounded) {
+      this.verticalVelocity = Math.max(-18.0, this.verticalVelocity - 18.0 * deltaSeconds);
+    }
+
+    // 5. Yatay hareket (kamera yaw açısına göre ileri + yan vektörler, deltaTime uyumlu)
+    const yaw = this.camera.rotation.y;
+    const sinYaw = Math.sin(yaw);
+    const cosYaw = Math.cos(yaw);
+
+    this.forwardVec.set(sinYaw, 0, cosYaw);
+    this.rightVec.set(cosYaw, 0, -sinYaw);
+
+    const speed = resolveMoveSpeed(input, this.config);
+    const inputMag = Math.min(1, Math.hypot(input.moveX, input.moveY));
+    this.lastMoveRatio = inputMag * (speed / this.config.sprintSpeed);
+    this.lastCrouching = input.crouch;
+
+    const stepDistance = speed * deltaSeconds;
+
+    this.moveVec.set(
+      (this.forwardVec.x * input.moveY + this.rightVec.x * input.moveX) * stepDistance,
+      this.verticalVelocity * deltaSeconds,
+      (this.forwardVec.z * input.moveY + this.rightVec.z * input.moveX) * stepDistance,
+    );
+
+    this.lastPositionY = this.camera.position.y;
+
+    // Babylon.js yerleşik çarpışma sistemine kare hareketini aktar
+    this.camera.cameraDirection.copyFrom(this.moveVec);
+  }
+
+  public getMovementContext(): { moveRatio: number; crouching: boolean; grounded: boolean } {
+    return {
+      moveRatio: this.lastMoveRatio,
+      crouching: this.lastCrouching,
+      grounded: this.grounded,
+    };
+  }
+
+  public getYawRadians(): number {
+    return this.camera.rotation.y;
+  }
+
+  public applyRecoilKick(pitchUpRadians: number, yawRadians: number): void {
+    if (this.disposed) {
+      return;
+    }
+    this.camera.rotation.x = clampPitch(
+      this.camera.rotation.x - pitchUpRadians,
+      this.config.maxPitchRadians,
+    );
+    this.camera.rotation.y += yawRadians;
+  }
+
+  public getPositionSnapshot(): { x: number; y: number; z: number } {
+    return {
+      x: this.camera.position.x,
+      y: this.camera.position.y,
+      z: this.camera.position.z,
+    };
+  }
+
+  public dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.disposed = true;
+    this.camera.dispose();
+  }
+}

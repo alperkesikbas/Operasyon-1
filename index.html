@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>OPERASYON 1</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231b222a'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23d4a024' stroke-width='2'/%3E%3Cpath d='M16 4v6M16 22v6M4 16h6M22 16h6' stroke='%23d4a024' stroke-width='2'/%3E%3C/svg%3E"
+    />
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background-color: #101418;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        touch-action: none;
+        overscroll-behavior: none;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      #game-canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        outline: none;
+        touch-action: none;
+      }
+
+      #controls-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 15;
+        pointer-events: none;
+        touch-action: none;
+      }
+
+      /* Sol Üst: CS2 Tarzı Dairesel 2D Radar */
+      #radar-wrapper {
+        position: fixed;
+        top: max(10px, env(safe-area-inset-top));
+        left: max(12px, env(safe-area-inset-left));
+        width: 104px;
+        height: 104px;
+        border-radius: 50%;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+        pointer-events: none;
+      }
+
+      #minimap-canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+
+      /* Üst Orta: Sade CS2 Bilgi Çubuğu */
+      #top-hud-bar {
+        position: fixed;
+        top: max(10px, env(safe-area-inset-top));
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 5px 14px;
+        border-radius: 6px;
+        background: rgba(14, 18, 24, 0.72);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        color: #f0f4f8;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.7px;
+        backdrop-filter: blur(4px);
+        pointer-events: none;
+      }
+
+      #hud-zone-name {
+        color: #e6c687;
+      }
+
+      .top-sep {
+        color: rgba(255, 255, 255, 0.25);
+      }
+
+      #hud-timer {
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Merkez: Dinamik 4 Çizgili CS Nişangah */
+      #cs-crosshair {
+        --ch-gap: 6px;
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        width: 0;
+        height: 0;
+        pointer-events: none;
+      }
+
+      .ch-line {
+        position: absolute;
+        background: #5cff72;
+        box-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
+      }
+
+      .ch-top {
+        width: 2px;
+        height: 9px;
+        left: -1px;
+        bottom: var(--ch-gap);
+      }
+
+      .ch-bottom {
+        width: 2px;
+        height: 9px;
+        left: -1px;
+        top: var(--ch-gap);
+      }
+
+      .ch-left {
+        width: 9px;
+        height: 2px;
+        top: -1px;
+        right: var(--ch-gap);
+      }
+
+      .ch-right {
+        width: 9px;
+        height: 2px;
+        top: -1px;
+        left: var(--ch-gap);
+      }
+
+      #hit-feedback {
+        position: fixed;
+        top: calc(50% - 44px);
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 4px 10px;
+        border-radius: 6px;
+        background: rgba(14, 18, 24, 0.8);
+        color: #f4f6f8;
+        font-size: 13px;
+        font-weight: 800;
+        letter-spacing: 0.6px;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.12s ease;
+      }
+
+      #hit-feedback.visible {
+        opacity: 1;
+      }
+
+      #hit-feedback.headshot {
+        background: rgba(178, 34, 28, 0.92);
+        color: #ffe875;
+        border-color: #ffd166;
+      }
+
+      #desktop-hint {
+        position: fixed;
+        top: 44px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(14, 18, 24, 0.58);
+        color: rgba(235, 240, 246, 0.85);
+        font-size: 10px;
+        white-space: nowrap;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        pointer-events: none;
+        transition: opacity 0.2s ease;
+      }
+
+      #desktop-hint.hidden {
+        opacity: 0;
+      }
+
+      #touch-look-zone {
+        position: fixed;
+        top: 0;
+        right: 0;
+        width: 56%;
+        height: 100%;
+        pointer-events: auto;
+        touch-action: none;
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        #touch-look-zone {
+          pointer-events: none;
+        }
+      }
+
+      @media (pointer: coarse) {
+        #desktop-hint {
+          display: none;
+        }
+      }
+
+      /* Sol Alt: Sanal Joystick */
+      #touch-joystick-zone {
+        position: fixed;
+        left: max(16px, env(safe-area-inset-left));
+        bottom: max(16px, env(safe-area-inset-bottom));
+        width: 124px;
+        height: 124px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: auto;
+        touch-action: none;
+      }
+
+      .joystick-ring {
+        width: 106px;
+        height: 106px;
+        border-radius: 50%;
+        background: rgba(16, 20, 26, 0.26);
+        border: 1.5px solid rgba(255, 255, 255, 0.26);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .joystick-knob {
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        background: rgba(240, 232, 214, 0.65);
+        border: 1.5px solid rgba(255, 255, 255, 0.72);
+        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3);
+        will-change: transform;
+      }
+
+      /* Alt Orta: CS2 Tarzı Minimal Can / Zırh / Mermi Çubuğu */
+      #bottom-hud-bar {
+        position: fixed;
+        bottom: max(12px, env(safe-area-inset-bottom));
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 6px 14px;
+        border-radius: 8px;
+        background: rgba(14, 18, 24, 0.68);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        color: #f0f4f8;
+        backdrop-filter: blur(4px);
+        pointer-events: none;
+      }
+
+      .hud-vitals {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 14px;
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .hud-armor {
+        color: #9ec5fe;
+        font-size: 12px;
+      }
+
+      .hud-hp {
+        color: #ffffff;
+      }
+
+      .hud-weapon-pill {
+        padding: 2px 8px;
+        border-radius: 4px;
+        background: rgba(255, 255, 255, 0.08);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.5px;
+        color: #e6c687;
+      }
+
+      .hud-ammo-box {
+        position: relative;
+        display: flex;
+        align-items: baseline;
+        gap: 4px;
+        min-width: 68px;
+        justify-content: flex-end;
+        font-variant-numeric: tabular-nums;
+      }
+
+      #weapon-ammo-mag {
+        font-size: 18px;
+        font-weight: 800;
+        color: #ffffff;
+      }
+
+      #weapon-ammo-mag.low-ammo {
+        color: #ff7b72;
+      }
+
+      .ammo-slash {
+        font-size: 12px;
+        color: rgba(255, 255, 255, 0.45);
+      }
+
+      #weapon-ammo-reserve {
+        font-size: 12px;
+        font-weight: 700;
+        color: rgba(255, 255, 255, 0.72);
+      }
+
+      .reload-track {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: -4px;
+        height: 2px;
+        border-radius: 2px;
+        background: rgba(255, 255, 255, 0.14);
+        overflow: hidden;
+      }
+
+      #reload-bar {
+        height: 100%;
+        width: 0%;
+        background: #f0b840;
+      }
+
+      /* Sağ Alt: Sade, Yarı Saydam Mobil Kontrol Butonları */
+      #touch-weapon-buttons {
+        position: fixed;
+        right: max(82px, calc(env(safe-area-inset-right) + 82px));
+        bottom: max(16px, env(safe-area-inset-bottom));
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 8px;
+        pointer-events: auto;
+        touch-action: none;
+      }
+
+      #touch-action-buttons {
+        position: fixed;
+        right: max(14px, env(safe-area-inset-right));
+        bottom: max(16px, env(safe-area-inset-bottom));
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        pointer-events: auto;
+        touch-action: none;
+      }
+
+      .touch-btn {
+        width: 58px;
+        height: 40px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.26);
+        background: rgba(16, 20, 26, 0.42);
+        color: rgba(244, 246, 248, 0.92);
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.4px;
+        touch-action: none;
+        cursor: pointer;
+      }
+
+      .touch-btn-sm {
+        width: 54px;
+        height: 34px;
+        font-size: 10px;
+      }
+
+      .touch-btn-fire {
+        width: 68px;
+        height: 68px;
+        border-radius: 50%;
+        background: rgba(196, 48, 38, 0.56);
+        border: 1.5px solid rgba(255, 214, 196, 0.72);
+        font-size: 12px;
+        font-weight: 800;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+      }
+
+      .touch-btn.active {
+        background: rgba(220, 170, 48, 0.75);
+        border-color: #fff3d1;
+        color: #101418;
+      }
+
+      .touch-btn-fire.active {
+        background: rgba(235, 76, 56, 0.88);
+        color: #ffffff;
+        transform: scale(0.95);
+      }
+
+      @media (max-width: 640px) {
+        #radar-wrapper {
+          width: 84px;
+          height: 84px;
+        }
+        #bottom-hud-bar {
+          gap: 8px;
+          padding: 5px 10px;
+          bottom: 10px;
+        }
+        .hud-weapon-pill {
+          display: none;
+        }
+      }
+
+      #error-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: rgba(12, 15, 19, 0.94);
+        color: #f0f4f8;
+      }
+
+      #error-overlay.visible {
+        display: flex;
+      }
+
+      .error-card {
+        max-width: 460px;
+        width: 100%;
+        padding: 20px 24px;
+        border-radius: 10px;
+        background: #1b222a;
+        border: 1px solid #d9534f;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      }
+
+      .error-card h1 {
+        margin: 0 0 10px;
+        font-size: 18px;
+        color: #ff7b72;
+      }
+
+      .error-card p {
+        margin: 0 0 10px;
+        font-size: 14px;
+        line-height: 1.5;
+        color: #d0d7de;
+      }
+
+      .error-card code {
+        display: block;
+        padding: 10px;
+        border-radius: 6px;
+        background: #0d1117;
+        color: #ffa657;
+        font-size: 12px;
+        word-break: break-word;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="game-canvas" aria-label="OPERASYON 1 3D Sahnesi"></canvas>
+    <div id="error-overlay" role="alert" aria-live="assertive">
+      <div class="error-card">
+        <h1 id="error-title">3D Motor Başlatılamadı</h1>
+        <p id="error-message">
+          Tarayıcınız veya cihazınız 3D grafik motorunu çalıştıramadı.
+        </p>
+        <code id="error-detail"></code>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
