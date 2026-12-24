@@ -1,6 +1,7 @@
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
+import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Scene } from '@babylonjs/core/scene';
 import { MaterialKind } from '../data/desertMap.data';
@@ -12,20 +13,28 @@ import { ProceduralPbrTextures, TextureFactory } from './TextureFactory';
  * Ahşap kasa/kapı ve A/B tabelaları her yüzde tek panel gösterdiği için listede yoktur.
  */
 export const WORLD_MAPPED_TILE_METERS: Partial<Record<MaterialKind, number>> = {
-  sandstone: 3.0,
-  sandstoneDark: 2.6,
-  trim: 2.0,
-  plaster: 4.0,
+  sandstone: 3.2,
+  sandstoneDark: 2.8,
+  trim: 2.4,
+  plaster: 3.8,
   concrete: 2.0,
 };
 
 /** Duvar dibindeki toz/kararma şeridinin yüksekliği (m) */
 export const WALL_AO_HEIGHT = 1.4;
 
+interface FilePbrTextureSet {
+  albedo: Texture;
+  normal: Texture;
+  arm: Texture;
+}
+
 /**
- * Önbellekli (cached) prosedürel PBR malzeme kütüphanesi.
- * Aynı PBRMaterial ve 512x512 dokular tüm harita mesh'leri arasında paylaşılarak
- * mobil bellek ve GPU maliyeti düşük tutulur.
+ * Önbellekli (cached) PBR malzeme kütüphanesi:
+ * - Taş duvar, sarı sıva, çöl zemini ve ahşap kasa/kapılar için Poly Haven 1K JPG PBR dokuları
+ *   (Diffuse + nor_gl Normal Map + ARM [AO/Roughness/Metallic]) kullanılır.
+ * - Beton siper, A/B site tabelaları ve duvar dibi AO gradyanı prosedürel olarak üretilir.
+ * - Aynı dokular ve PBRMaterial örnekleri mesh'ler arasında paylaşılarak mobil bellek korunur.
  */
 export class MaterialLibrary {
   public readonly ground: PBRMaterial;
@@ -34,6 +43,7 @@ export class MaterialLibrary {
 
   private readonly factory: TextureFactory;
   private readonly cache = new Map<MaterialKind, PBRMaterial>();
+  private readonly loadedTextures: Texture[] = [];
   private readonly wallAo: DynamicTexture;
   private disposed = false;
 
@@ -41,10 +51,24 @@ export class MaterialLibrary {
     this.factory = new TextureFactory(scene);
     this.wallAo = this.factory.createAoGradientTexture('wall-ao-gradient');
 
-    // Zemin PBR (yaklaşık 4 m'de bir tekrar eden ince taneli kum)
-    const groundTiles = Math.max(1, Math.round(groundSize / 4));
-    const groundTex = this.factory.createDesertGroundTextures('ground', 101, groundTiles);
-    this.ground = this.buildPbr('pbr-desert-ground', scene, groundTex, 0.94, 0.0, 0.55);
+    // Poly Haven 1K PBR doku setleri (yerel public/assets/textures/ altından yüklenir)
+    const groundTiles = Math.max(1, Math.round(groundSize / 4.5));
+    const sandSet = this.loadPolyHavenSet(scene, 'sand_01', groundTiles, groundTiles);
+    const stoneSet = this.loadPolyHavenSet(scene, 'yellow_stone_wall', 1, 1);
+    const plasterSet = this.loadPolyHavenSet(scene, 'yellow_plaster', 1, 1);
+    const woodSet = this.loadPolyHavenSet(scene, 'weathered_planks', 1, 1);
+
+    // Çöl zemini (sand_01)
+    this.ground = this.buildFilePbr(
+      'pbr-desert-ground',
+      scene,
+      sandSet,
+      new Color3(1.0, 0.97, 0.92),
+      0.95,
+      0.0,
+      0.65,
+      true,
+    );
 
     // Uzak dağlar (hafif mat PBR)
     this.mountain = new PBRMaterial('pbr-desert-mountain', scene);
@@ -61,54 +85,66 @@ export class MaterialLibrary {
     this.skyDome.backFaceCulling = false;
     this.skyDome.fogEnabled = false;
 
-    // Harita blokları PBR önbelleği
+    // Taş duvarlar, koyu taş detaylar ve kornişler (yellow_stone_wall paylaşılır)
     this.cache.set(
       'sandstone',
-      this.buildPbr(
+      this.buildFilePbr(
         'pbr-sandstone',
         scene,
-        this.factory.createSandstoneTextures('sandstone', [216, 189, 148], [150, 122, 88], 202, 8),
-        0.88,
+        stoneSet,
+        new Color3(1.0, 0.98, 0.94),
+        1.0,
         0.0,
-        0.9,
+        1.0,
+        false,
       ),
     );
     this.cache.set(
       'sandstoneDark',
-      this.buildPbr(
+      this.buildFilePbr(
         'pbr-sandstone-dark',
         scene,
-        this.factory.createSandstoneTextures('sandstone-dark', [186, 154, 114], [122, 96, 66], 303, 7),
-        0.9,
+        stoneSet,
+        new Color3(0.82, 0.76, 0.7),
+        1.0,
         0.0,
-        0.9,
-      ),
-    );
-    this.cache.set(
-      'plaster',
-      this.buildPbr(
-        'pbr-plaster',
-        scene,
-        this.factory.createPlasterTextures('plaster', 404),
-        0.9,
-        0.0,
-        0.6,
+        1.0,
+        false,
       ),
     );
     this.cache.set(
       'trim',
-      this.buildPbr(
+      this.buildFilePbr(
         'pbr-trim',
         scene,
-        this.factory.createSandstoneTextures('trim', [200, 172, 130], [140, 112, 78], 505, 5),
-        0.86,
+        stoneSet,
+        new Color3(0.94, 0.89, 0.82),
+        1.0,
         0.0,
-        0.85,
+        0.9,
+        false,
       ),
     );
+
+    // Sarı sıvalı duvarlar (yellow_plaster)
+    this.cache.set(
+      'plaster',
+      this.buildFilePbr(
+        'pbr-plaster',
+        scene,
+        plasterSet,
+        new Color3(1.0, 0.98, 0.94),
+        1.0,
+        0.0,
+        0.8,
+        false,
+      ),
+    );
+
+    // Beton siperler (prosedürel Sobel normal map)
     this.cache.set(
       'concrete',
-      this.buildPbr(
+      this.buildProceduralPbr(
         'pbr-concrete',
         scene,
         this.factory.createConcreteTextures('concrete', 606),
@@ -117,28 +153,36 @@ export class MaterialLibrary {
         0.6,
       ),
     );
+
+    // Ahşap kasalar ve çift kapılar (weathered_planks paylaşılır)
     this.cache.set(
       'woodCrate',
-      this.buildPbr(
+      this.buildFilePbr(
         'pbr-wood-crate',
         scene,
-        this.factory.createWoodCrateTextures('wood-crate', 707),
-        0.82,
+        woodSet,
+        new Color3(1.0, 0.94, 0.86),
         1.0,
-        0.7,
+        0.0,
+        0.95,
+        true,
       ),
     );
     this.cache.set(
       'woodDark',
-      this.buildPbr(
+      this.buildFilePbr(
         'pbr-wood-dark',
         scene,
-        this.factory.createWoodDoorTextures('wood-door', 808),
-        0.84,
+        woodSet,
+        new Color3(0.62, 0.54, 0.46),
         1.0,
-        0.7,
+        0.0,
+        1.0,
+        true,
       ),
     );
+
+    // A ve B bölge tabelaları
     this.cache.set('siteA', this.buildSiteSignPbr('pbr-site-a', scene, 'A', '#b83227'));
     this.cache.set('siteB', this.buildSiteSignPbr('pbr-site-b', scene, 'B', '#2a5d8f'));
 
@@ -171,7 +215,7 @@ export class MaterialLibrary {
   }
 
   public getTextureCount(): number {
-    return this.factory.getTextureCount();
+    return this.factory.getTextureCount() + this.loadedTextures.length;
   }
 
   public dispose(): void {
@@ -187,10 +231,71 @@ export class MaterialLibrary {
       mat.dispose();
     }
     this.cache.clear();
+    for (const tex of this.loadedTextures) {
+      tex.dispose();
+    }
+    this.loadedTextures.length = 0;
     this.factory.dispose();
   }
 
-  private buildPbr(
+  private loadPolyHavenSet(
+    scene: Scene,
+    folder: string,
+    uScale: number,
+    vScale: number,
+  ): FilePbrTextureSet {
+    const base = `./assets/textures/${folder}`;
+    const albedo = this.loadTiledTexture(`${base}/diff.jpg`, scene, uScale, vScale);
+    const normal = this.loadTiledTexture(`${base}/nor_gl.jpg`, scene, uScale, vScale);
+    const arm = this.loadTiledTexture(`${base}/arm.jpg`, scene, uScale, vScale);
+    return { albedo, normal, arm };
+  }
+
+  private loadTiledTexture(
+    url: string,
+    scene: Scene,
+    uScale: number,
+    vScale: number,
+  ): Texture {
+    const tex = new Texture(url, scene, false, true);
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    tex.uScale = uScale;
+    tex.vScale = vScale;
+    tex.anisotropicFilteringLevel = 8;
+    this.loadedTextures.push(tex);
+    return tex;
+  }
+
+  private buildFilePbr(
+    name: string,
+    scene: Scene,
+    set: FilePbrTextureSet,
+    tint: Color3,
+    roughness: number,
+    metallic: number,
+    bumpLevel: number,
+    useArmRedAsAo: boolean,
+  ): PBRMaterial {
+    const mat = new PBRMaterial(name, scene);
+    mat.albedoTexture = set.albedo;
+    mat.albedoColor = tint;
+    mat.bumpTexture = set.normal;
+    mat.bumpTexture.level = bumpLevel;
+    mat.invertNormalMapX = false;
+    mat.invertNormalMapY = false;
+    mat.metallicTexture = set.arm;
+    mat.useAmbientOcclusionFromMetallicTextureRed = useArmRedAsAo;
+    mat.useRoughnessFromMetallicTextureAlpha = false;
+    mat.useRoughnessFromMetallicTextureGreen = true;
+    mat.useMetallnessFromMetallicTextureBlue = true;
+    mat.roughness = roughness;
+    mat.metallic = metallic;
+    mat.environmentIntensity = 0.65;
+    return mat;
+  }
+
+  private buildProceduralPbr(
     name: string,
     scene: Scene,
     textures: ProceduralPbrTextures,
