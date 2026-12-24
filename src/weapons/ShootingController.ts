@@ -2,6 +2,7 @@ import { Ray } from '@babylonjs/core/Culling/ray';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import { Scene } from '@babylonjs/core/scene';
+import { AudioManager } from '../audio/AudioManager';
 import {
   TargetDummyManager,
   extractTargetDummyMetadata,
@@ -19,12 +20,13 @@ export interface ShootingControllerOptions {
   inputManager: InputManager;
   overlay: MobileControlsOverlay;
   dummies: TargetDummyManager;
+  audio: AudioManager;
 }
 
 /**
  * Silah mantığı (WeaponSystem), birinci şahıs görünüm (WeaponView),
- * raycast anlık atış (hitscan), mermi izi havuzu (ImpactPool) ve hedef mankenleri
- * arasındaki koordinasyonu sağlar.
+ * prosedürel ses motoru (AudioManager), raycast atış/yakın dövüş,
+ * mermi izi havuzu (ImpactPool) ve hedef mankenleri arasındaki koordinasyonu sağlar.
  */
 export class ShootingController {
   public readonly weaponSystem: WeaponSystem;
@@ -34,6 +36,7 @@ export class ShootingController {
   private readonly inputManager: InputManager;
   private readonly overlay: MobileControlsOverlay;
   private readonly dummies: TargetDummyManager;
+  private readonly audio: AudioManager;
   private readonly view: WeaponView;
   private readonly impacts: ImpactPool;
 
@@ -46,6 +49,7 @@ export class ShootingController {
   private readonly reusableRay = new Ray(Vector3.Zero(), Vector3.Forward(), 100);
   private readonly fallbackNormal = new Vector3(0, 1, 0);
 
+  private footstepTimer = 0.25;
   private disposed = false;
 
   constructor(options: ShootingControllerOptions) {
@@ -54,11 +58,13 @@ export class ShootingController {
     this.inputManager = options.inputManager;
     this.overlay = options.overlay;
     this.dummies = options.dummies;
+    this.audio = options.audio;
 
     this.weaponSystem = new WeaponSystem();
     this.view = new WeaponView(this.scene, this.player.camera);
     this.impacts = new ImpactPool(this.scene);
 
+    this.syncPlayerWeaponModifiers();
     this.overlay.updateWeaponHud(this.weaponSystem.getHudSnapshot());
   }
 
@@ -69,10 +75,12 @@ export class ShootingController {
 
     const input = this.inputManager.getState();
 
-    // Silah değiştirme (1/2 tuşları veya mobil geçiş butonu)
+    // 1. Silah değiştirme (1-4 tuşları, Q önceki silah veya mobil 4 slot seçici)
     let switched = false;
     if (input.weaponSlot !== null) {
       switched = this.weaponSystem.selectSlot(input.weaponSlot);
+    } else if (input.previousWeapon) {
+      switched = this.weaponSystem.selectPreviousWeapon();
     } else if (input.switchWeapon) {
       switched = this.weaponSystem.cycleWeapon();
     }
@@ -80,14 +88,34 @@ export class ShootingController {
       this.view.setActiveWeapon(this.weaponSystem.getActiveWeapon().id);
     }
 
+    // 2. Çift kademeli dürbün geçişi (Sağ tık / DÜRBÜN butonu)
+    if (input.scopeToggle) {
+      const nextScope = this.weaponSystem.toggleScope();
+      if (nextScope !== null) {
+        this.audio.playScopeToggle(nextScope);
+      }
+    }
+
+    // 3. Şarjör başlangıç sesini algıla ve silah mantığını güncelle
+    const wasReloading = this.weaponSystem.getHudSnapshot().isReloading;
     const movement = this.player.getMovementContext();
     const shot = this.weaponSystem.update(deltaSeconds, input.fire, input.reload, movement);
+    const snapshot = this.weaponSystem.getHudSnapshot();
+
+    if (!wasReloading && snapshot.isReloading) {
+      this.audio.playReload();
+    }
 
     if (shot) {
       this.handleShot(shot);
     }
 
-    const snapshot = this.weaponSystem.getHudSnapshot();
+    // 4. Silaha ve dürbün durumuna göre oyuncu hızı, FOV ve bakış hassasiyeti
+    this.syncPlayerWeaponModifiers();
+
+    // 5. Kumda ayak sesi (çömelince sessiz)
+    this.updateFootsteps(deltaSeconds, movement);
+
     const engine = this.scene.getEngine();
     const renderHeight = Math.max(1, engine.getRenderHeight());
     const viewportAspect = engine.getRenderWidth() / renderHeight;
@@ -98,6 +126,7 @@ export class ShootingController {
       grounded: movement.grounded,
       isReloading: snapshot.isReloading,
       reloadProgress: snapshot.reloadProgress,
+      isScoped: snapshot.scopeLevel > 0,
       viewportAspect,
     });
 
@@ -119,7 +148,32 @@ export class ShootingController {
     this.impacts.dispose();
   }
 
+  private syncPlayerWeaponModifiers(): void {
+    this.player.setWeaponSpeedMultiplier(this.weaponSystem.getMovementSpeedMultiplier());
+    this.player.setTargetFovRadians(
+      this.weaponSystem.getTargetFovRadians(this.player.getDefaultFovRadians()),
+    );
+    this.player.setLookSensitivityMultiplier(this.weaponSystem.getLookSensitivityMultiplier());
+  }
+
+  private updateFootsteps(
+    deltaSeconds: number,
+    movement: { moveRatio: number; crouching: boolean; grounded: boolean },
+  ): void {
+    if (!movement.grounded || movement.crouching || movement.moveRatio < 0.14) {
+      this.footstepTimer = Math.min(this.footstepTimer, 0.18);
+      return;
+    }
+
+    this.footstepTimer -= deltaSeconds * (0.75 + movement.moveRatio * 0.9);
+    if (this.footstepTimer <= 0) {
+      this.audio.playFootstep();
+      this.footstepTimer = 0.42;
+    }
+  }
+
   private handleShot(shot: ShotResult): void {
+    this.audio.playWeaponFire(shot.weapon.id);
     this.view.triggerFireVisual();
 
     const camera = this.player.camera;
@@ -149,8 +203,10 @@ export class ShootingController {
       return mesh.isPickable && mesh.isVisible && mesh.isEnabled();
     });
 
-    // Kamera geri tepmesi (recoil kick)
-    this.player.applyRecoilKick(shot.recoil.pitch, shot.recoil.yaw);
+    // Kamera geri tepmesi (bıçak savurmada sıfır)
+    if (shot.recoil.pitch !== 0 || shot.recoil.yaw !== 0) {
+      this.player.applyRecoilKick(shot.recoil.pitch, shot.recoil.yaw);
+    }
 
     if (!pick || !pick.hit || !pick.pickedMesh || !pick.pickedPoint) {
       return;
@@ -161,15 +217,16 @@ export class ShootingController {
       const damage = calculateShotDamage(shot.weapon, dummyMeta.hitZone, pick.distance);
       const outcome = this.dummies.applyDamage(dummyMeta.dummyId, dummyMeta.hitZone, damage);
       if (outcome) {
-        this.overlay.showHitFeedback(
-          outcome.damage,
-          outcome.hitZone === 'head',
-          outcome.eliminated,
-        );
+        const isHeadshot = outcome.hitZone === 'head';
+        this.audio.playHit(isHeadshot);
+        this.overlay.showHitFeedback(outcome.damage, isHeadshot, outcome.eliminated);
       }
     }
 
-    const normal = pick.getNormal(true) ?? this.fallbackNormal;
-    this.impacts.spawnImpact(pick.pickedPoint, normal);
+    // Yakın dövüş bıçağı duvarlara mermi deliği bırakmaz
+    if (shot.weapon.fireMode !== 'melee') {
+      const normal = pick.getNormal(true) ?? this.fallbackNormal;
+      this.impacts.spawnImpact(pick.pickedPoint, normal);
+    }
   }
 }

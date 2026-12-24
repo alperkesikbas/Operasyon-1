@@ -40,6 +40,9 @@ export class PlayerController {
   private airborneFrames = 0;
   private lastMoveRatio = 0;
   private lastCrouching = false;
+  private weaponSpeedMultiplier = 1;
+  private lookSensitivityMultiplier = 1;
+  private targetFovRadians: number;
   private disposed = false;
 
   constructor(options: PlayerControllerOptions) {
@@ -47,6 +50,7 @@ export class PlayerController {
     this.inputManager = options.inputManager;
     this.config = options.config ?? DEFAULT_PLAYER_CONFIG;
     this.isTouchDevice = options.isTouchDevice ?? false;
+    this.targetFovRadians = this.config.fovRadians;
 
     // Sahne genelinde çarpışmayı aç; dikey ivmeyi deltaTime ile yönettiğimiz için
     // scene.gravity yalnızca hafif zemin tutma değeri taşır (zıplamayı bastırmaz).
@@ -91,6 +95,24 @@ export class PlayerController {
     this.scene.activeCamera = this.camera;
   }
 
+  public setWeaponSpeedMultiplier(multiplier: number): void {
+    this.weaponSpeedMultiplier = Number.isFinite(multiplier) ? Math.max(0.2, multiplier) : 1;
+  }
+
+  public setTargetFovRadians(fovRadians: number): void {
+    if (Number.isFinite(fovRadians) && fovRadians > 0.05 && fovRadians < Math.PI) {
+      this.targetFovRadians = fovRadians;
+    }
+  }
+
+  public setLookSensitivityMultiplier(multiplier: number): void {
+    this.lookSensitivityMultiplier = Number.isFinite(multiplier) ? Math.max(0.1, multiplier) : 1;
+  }
+
+  public getDefaultFovRadians(): number {
+    return this.config.fovRadians;
+  }
+
   public update(deltaSeconds: number): void {
     if (this.disposed || deltaSeconds <= 0) {
       return;
@@ -98,10 +120,19 @@ export class PlayerController {
 
     const input = this.inputManager.getState();
 
+    // 0. Dürbün / normal görüş açısı (FOV) geçişi
+    const fovDiff = this.targetFovRadians - this.camera.fov;
+    if (Math.abs(fovDiff) > 0.001) {
+      this.camera.fov += fovDiff * Math.min(1, deltaSeconds * 20);
+    } else {
+      this.camera.fov = this.targetFovRadians;
+    }
+
     // 1. Kamera bakış dönüşü (yaw & sınırlı pitch)
-    const lookSensitivity = this.isTouchDevice
+    const baseLookSensitivity = this.isTouchDevice
       ? this.config.touchLookSensitivity
       : this.config.mouseSensitivity;
+    const lookSensitivity = baseLookSensitivity * this.lookSensitivityMultiplier;
 
     if (input.lookDeltaX !== 0 || input.lookDeltaY !== 0) {
       this.camera.rotation.y += input.lookDeltaX * lookSensitivity;
@@ -163,9 +194,9 @@ export class PlayerController {
     this.forwardVec.set(sinYaw, 0, cosYaw);
     this.rightVec.set(cosYaw, 0, -sinYaw);
 
-    const speed = resolveMoveSpeed(input, this.config);
+    const speed = resolveMoveSpeed(input, this.config, this.weaponSpeedMultiplier);
     const inputMag = Math.min(1, Math.hypot(input.moveX, input.moveY));
-    this.lastMoveRatio = inputMag * (speed / this.config.sprintSpeed);
+    this.lastMoveRatio = Math.min(1, inputMag * (speed / this.config.sprintSpeed));
     this.lastCrouching = input.crouch;
 
     const stepDistance = speed * deltaSeconds;

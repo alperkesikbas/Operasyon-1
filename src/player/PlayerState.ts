@@ -10,17 +10,18 @@ export type MovementPosture = 'standing' | 'crouching';
 export function resolveMoveSpeed(
   input: Pick<InputState, 'sprint' | 'walkSlow' | 'crouch'>,
   config: Pick<PlayerConfig, 'walkSpeed' | 'sprintSpeed' | 'slowWalkSpeed' | 'crouchSpeed'>,
+  speedMultiplier: number = 1,
 ): number {
+  const safeMult = Number.isFinite(speedMultiplier) ? Math.max(0.1, speedMultiplier) : 1;
+  let baseSpeed = config.walkSpeed;
   if (input.crouch) {
-    return config.crouchSpeed;
+    baseSpeed = config.crouchSpeed;
+  } else if (input.walkSlow) {
+    baseSpeed = config.slowWalkSpeed;
+  } else if (input.sprint) {
+    baseSpeed = config.sprintSpeed;
   }
-  if (input.walkSlow) {
-    return config.slowWalkSpeed;
-  }
-  if (input.sprint) {
-    return config.sprintSpeed;
-  }
-  return config.walkSpeed;
+  return baseSpeed * safeMult;
 }
 
 export function resolveTargetEyeHeight(

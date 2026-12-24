@@ -1,3 +1,4 @@
+import { AudioManager } from './audio/AudioManager';
 import { TargetDummyManager } from './combat/TargetDummyManager';
 import { EngineHost } from './core/EngineHost';
 import { ErrorDisplay } from './core/ErrorDisplay';
@@ -46,6 +47,7 @@ function bootstrap(): void {
   let host: EngineHost | null = null;
   let desertMap: DesertMapBuilder | null = null;
   let dummies: TargetDummyManager | null = null;
+  let audio: AudioManager | null = null;
   let controlsOverlay: MobileControlsOverlay | null = null;
   let inputManager: InputManager | null = null;
   let player: PlayerController | null = null;
@@ -63,6 +65,8 @@ function bootstrap(): void {
     inputManager = null;
     controlsOverlay?.dispose();
     controlsOverlay = null;
+    audio?.dispose();
+    audio = null;
     dummies?.dispose();
     dummies = null;
     desertMap?.dispose();
@@ -79,7 +83,12 @@ function bootstrap(): void {
     });
     desertMap = new DesertMapBuilder(host.scene, undefined, false);
     dummies = new TargetDummyManager(host.scene);
-    controlsOverlay = new MobileControlsOverlay(document.body);
+    audio = new AudioManager();
+
+    controlsOverlay = new MobileControlsOverlay({
+      container: document.body,
+      onToggleAudio: () => audio?.toggleMute() ?? false,
+    });
 
     const keyboardMouse = new KeyboardMouseProvider({
       canvas: canvasElement,
@@ -102,6 +111,7 @@ function bootstrap(): void {
       inputManager,
       overlay: controlsOverlay,
       dummies,
+      audio,
     });
 
     unsubscribeLoop = host.loop.subscribe((deltaSeconds) => {

@@ -1,5 +1,11 @@
+import { WeaponSlot } from '../data/weapons';
 import { IInputProvider, InputState } from './InputTypes';
 import { computeJoystickVector } from './TouchInputMath';
+
+export interface TouchWeaponSlotButton {
+  slot: WeaponSlot;
+  element: HTMLElement;
+}
 
 export interface TouchControlElements {
   joystickZone: HTMLElement;
@@ -9,7 +15,8 @@ export interface TouchControlElements {
   crouchButton: HTMLElement;
   fireButton: HTMLElement;
   reloadButton: HTMLElement;
-  switchWeaponButton: HTMLElement;
+  scopeButton: HTMLElement;
+  weaponSlotButtons: TouchWeaponSlotButton[];
 }
 
 const JOYSTICK_MAX_RADIUS = 46;
@@ -22,6 +29,7 @@ const JOYSTICK_SPRINT_THRESHOLD = 0.92;
  * - Sol alttaki sanal joystick yalnızca kendi joystickPointerId parmağını takip eder.
  * - Sağ kamera sürükleme alanı yalnızca kendi lookPointerId parmağını takip eder.
  * - ATEŞ butonu kendi firePointerId parmağını takip eder; ateş ederken hareket ve nişan sapmaz.
+ * - 4 slotlu silah seçici ve DÜRBÜN butonu bağımsız dokunuşlarla çalışır.
  */
 export class TouchInputProvider implements IInputProvider {
   private readonly elements: TouchControlElements;
@@ -43,7 +51,8 @@ export class TouchInputProvider implements IInputProvider {
   private crouchActive = false;
   private pendingJump = false;
   private pendingReload = false;
-  private pendingSwitchWeapon = false;
+  private pendingScopeToggle = false;
+  private pendingWeaponSlot: WeaponSlot | null = null;
   private disposed = false;
 
   private readonly onJoystickDownBound: (e: PointerEvent) => void;
@@ -54,7 +63,11 @@ export class TouchInputProvider implements IInputProvider {
   private readonly onCrouchDownBound: (e: PointerEvent) => void;
   private readonly onFireDownBound: (e: PointerEvent) => void;
   private readonly onReloadDownBound: (e: PointerEvent) => void;
-  private readonly onSwitchDownBound: (e: PointerEvent) => void;
+  private readonly onScopeDownBound: (e: PointerEvent) => void;
+  private readonly slotListeners: Array<{
+    element: HTMLElement;
+    handler: (e: PointerEvent) => void;
+  }> = [];
 
   constructor(elements: TouchControlElements) {
     this.elements = elements;
@@ -164,10 +177,10 @@ export class TouchInputProvider implements IInputProvider {
       this.pendingReload = true;
     };
 
-    this.onSwitchDownBound = (event: PointerEvent) => {
+    this.onScopeDownBound = (event: PointerEvent) => {
       event.preventDefault();
       event.stopPropagation();
-      this.pendingSwitchWeapon = true;
+      this.pendingScopeToggle = true;
     };
 
     this.elements.joystickZone.addEventListener('pointerdown', this.onJoystickDownBound);
@@ -176,7 +189,18 @@ export class TouchInputProvider implements IInputProvider {
     this.elements.crouchButton.addEventListener('pointerdown', this.onCrouchDownBound);
     this.elements.fireButton.addEventListener('pointerdown', this.onFireDownBound);
     this.elements.reloadButton.addEventListener('pointerdown', this.onReloadDownBound);
-    this.elements.switchWeaponButton.addEventListener('pointerdown', this.onSwitchDownBound);
+    this.elements.scopeButton.addEventListener('pointerdown', this.onScopeDownBound);
+
+    for (const item of this.elements.weaponSlotButtons) {
+      const handler = (event: PointerEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.pendingWeaponSlot = item.slot;
+      };
+      item.element.addEventListener('pointerdown', handler);
+      this.slotListeners.push({ element: item.element, handler });
+    }
+
     window.addEventListener('pointermove', this.onPointerMoveBound, { passive: false });
     window.addEventListener('pointerup', this.onPointerUpBound);
     window.addEventListener('pointercancel', this.onPointerUpBound);
@@ -193,7 +217,8 @@ export class TouchInputProvider implements IInputProvider {
     out.jump = this.pendingJump;
     out.fire = this.firePointerId !== null;
     out.reload = this.pendingReload;
-    out.switchWeapon = this.pendingSwitchWeapon;
+    out.scopeToggle = this.pendingScopeToggle;
+    out.weaponSlot = this.pendingWeaponSlot;
   }
 
   public resetFrameDeltas(): void {
@@ -201,7 +226,8 @@ export class TouchInputProvider implements IInputProvider {
     this.pendingLookY = 0;
     this.pendingJump = false;
     this.pendingReload = false;
-    this.pendingSwitchWeapon = false;
+    this.pendingScopeToggle = false;
+    this.pendingWeaponSlot = null;
   }
 
   public dispose(): void {
@@ -215,7 +241,11 @@ export class TouchInputProvider implements IInputProvider {
     this.elements.crouchButton.removeEventListener('pointerdown', this.onCrouchDownBound);
     this.elements.fireButton.removeEventListener('pointerdown', this.onFireDownBound);
     this.elements.reloadButton.removeEventListener('pointerdown', this.onReloadDownBound);
-    this.elements.switchWeaponButton.removeEventListener('pointerdown', this.onSwitchDownBound);
+    this.elements.scopeButton.removeEventListener('pointerdown', this.onScopeDownBound);
+    for (const item of this.slotListeners) {
+      item.element.removeEventListener('pointerdown', item.handler);
+    }
+    this.slotListeners.length = 0;
     window.removeEventListener('pointermove', this.onPointerMoveBound);
     window.removeEventListener('pointerup', this.onPointerUpBound);
     window.removeEventListener('pointercancel', this.onPointerUpBound);

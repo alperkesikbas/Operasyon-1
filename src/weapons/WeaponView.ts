@@ -16,13 +16,15 @@ export interface WeaponViewUpdate {
   grounded: boolean;
   isReloading: boolean;
   reloadProgress: number;
+  isScoped?: boolean;
   viewportAspect?: number;
 }
 
 /**
  * Detaylı PBR birinci şahıs silah görünümü (Viewmodel) ve taktik eldivenli el/önkol.
- * Metal parçalarda yüksek metallic / düşük roughness, ahşap ve eldivenlerde mat PBR yüzeyler kullanılır.
- * Ateş anında kısa namlu alevi + anlık nokta ışığı (PointLight) patlar.
+ * AK-47M, 9mm Tabanca, AWP-M Keskin Nişancı ve Taktik Bıçak modellerini içerir.
+ * Dürbün açıkken viewmodel gizlenir; ateş anında kısa namlu alevi + PointLight,
+ * bıçakta ise hızlı çapraz savurma animasyonu oynar.
  */
 export class WeaponView {
   private readonly root: TransformNode;
@@ -38,6 +40,7 @@ export class WeaponView {
   private kickOffsetZ = 0;
   private kickPitchX = 0;
   private equipDip = 0;
+  private slashProgress = 0;
   private muzzleFlashTimer = 0;
   private disposed = false;
 
@@ -54,6 +57,9 @@ export class WeaponView {
     // PBR Malzemeler
     const gunMetal = this.createPbr('vm-gun-metal', scene, new Color3(0.24, 0.25, 0.28), 0.86, 0.3);
     const darkSteel = this.createPbr('vm-dark-steel', scene, new Color3(0.13, 0.14, 0.16), 0.8, 0.38);
+    const brightBlade = this.createPbr('vm-blade-steel', scene, new Color3(0.68, 0.72, 0.76), 0.94, 0.18);
+    const awpOlive = this.createPbr('vm-awp-olive', scene, new Color3(0.24, 0.3, 0.21), 0.08, 0.68);
+    const scopeLens = this.createPbr('vm-scope-lens', scene, new Color3(0.08, 0.22, 0.34), 0.3, 0.12);
     const akWood = this.createPbr('vm-ak-wood', scene, new Color3(0.5, 0.28, 0.13), 0.02, 0.72);
     const gloveMat = this.createPbr('vm-glove', scene, new Color3(0.12, 0.13, 0.15), 0.04, 0.84);
     const sleeveMat = this.createPbr('vm-sleeve', scene, new Color3(0.24, 0.27, 0.21), 0.0, 0.9);
@@ -73,6 +79,8 @@ export class WeaponView {
 
     this.buildRifleModel(scene, gunMetal, darkSteel, akWood, gloveMat, sleeveMat, skinMat);
     this.buildPistolModel(scene, gunMetal, darkSteel, gloveMat, sleeveMat, skinMat);
+    this.buildSniperModel(scene, gunMetal, darkSteel, awpOlive, scopeLens, gloveMat, sleeveMat, skinMat);
+    this.buildKnifeModel(scene, brightBlade, darkSteel, gloveMat, sleeveMat, skinMat);
     this.setActiveWeapon('rifle_ak');
   }
 
@@ -82,23 +90,30 @@ export class WeaponView {
       node.setEnabled(key === id);
     }
     this.equipDip = 1;
+    this.slashProgress = 0;
     this.muzzleFlashTimer = 0;
     this.muzzleLight.intensity = 0;
     this.hideAllMuzzleFlashes();
   }
 
   public triggerFireVisual(): void {
+    if (this.activeWeapon === 'knife_tactical') {
+      this.slashProgress = 1;
+      return;
+    }
+
+    const isSniper = this.activeWeapon === 'sniper_awp';
     const isRifle = this.activeWeapon === 'rifle_ak';
-    this.kickOffsetZ = isRifle ? 0.068 : 0.048;
-    this.kickPitchX = isRifle ? 0.115 : 0.088;
-    this.muzzleFlashTimer = 0.048;
-    this.muzzleLight.intensity = isRifle ? 4.2 : 2.6;
+    this.kickOffsetZ = isSniper ? 0.12 : isRifle ? 0.068 : 0.048;
+    this.kickPitchX = isSniper ? 0.22 : isRifle ? 0.115 : 0.088;
+    this.muzzleFlashTimer = isSniper ? 0.065 : 0.048;
+    this.muzzleLight.intensity = isSniper ? 6.0 : isRifle ? 4.2 : 2.6;
 
     const flashNode = this.muzzleFlashes.get(this.activeWeapon);
     if (flashNode) {
       flashNode.setEnabled(true);
       flashNode.rotation.z = Math.random() * Math.PI * 2;
-      const scale = 0.85 + Math.random() * 0.4;
+      const scale = (isSniper ? 1.2 : 0.85) + Math.random() * 0.4;
       flashNode.scaling.set(scale, scale, scale);
     }
   }
@@ -109,6 +124,12 @@ export class WeaponView {
     }
 
     const dt = params.deltaSeconds;
+
+    // Dürbün açıkken silah viewmodel gizlenir
+    const visible = !params.isScoped;
+    if (this.root.isEnabled() !== visible) {
+      this.root.setEnabled(visible);
+    }
 
     // Dikey/dar ekranlarda namlu dışarı taşmasın diye ölçek ve X ofseti uyarla
     const aspect = params.viewportAspect ?? 1.77;
@@ -129,10 +150,27 @@ export class WeaponView {
       bobY = Math.sin(this.bobTimer) * 0.0022;
     }
 
-    // 2. Ateş geri tepmesi ve çekme animasyonu sönümlemesi
+    // 2. Ateş geri tepmesi, çekme ve bıçak savurma animasyonu sönümlemesi
     this.kickOffsetZ = Math.max(0, this.kickOffsetZ - dt * 0.55);
     this.kickPitchX = Math.max(0, this.kickPitchX - dt * 0.98);
     this.equipDip = Math.max(0, this.equipDip - dt * 5.0);
+    this.slashProgress = Math.max(0, this.slashProgress - dt * 4.2);
+
+    let slashX = 0;
+    let slashY = 0;
+    let slashZ = 0;
+    let slashRotX = 0;
+    let slashRotY = 0;
+    let slashRotZ = 0;
+    if (this.slashProgress > 0) {
+      const arc = Math.sin(this.slashProgress * Math.PI);
+      slashX = -arc * 0.19;
+      slashY = -arc * 0.04;
+      slashZ = arc * 0.14;
+      slashRotX = arc * 0.45;
+      slashRotY = -arc * 0.85;
+      slashRotZ = arc * 0.65;
+    }
 
     // 3. Şarjör değiştirme aşağı inip çıkma animasyonu
     let reloadDropY = 0;
@@ -153,14 +191,14 @@ export class WeaponView {
     }
 
     this.root.position.set(
-      this.baseX + xOffset + bobX,
-      this.baseY - bobY - reloadDropY - this.equipDip * 0.18,
-      this.baseZ - this.kickOffsetZ,
+      this.baseX + xOffset + bobX + slashX,
+      this.baseY - bobY - reloadDropY - this.equipDip * 0.18 + slashY,
+      this.baseZ - this.kickOffsetZ + slashZ,
     );
     this.root.rotation.set(
-      -this.kickPitchX + this.equipDip * 0.28,
-      -0.04,
-      reloadTiltZ,
+      -this.kickPitchX + this.equipDip * 0.28 + slashRotX,
+      -0.04 + slashRotY,
+      reloadTiltZ + slashRotZ,
     );
   }
 
@@ -281,6 +319,83 @@ export class WeaponView {
     forearm.rotation.set(0.32, 0.18, 0);
 
     this.muzzleFlashes.set('pistol_9mm', this.createMuzzleFlash(scene, group, 0, 0.022, 0.23, 0.12));
+  }
+
+  private buildSniperModel(
+    scene: Scene,
+    gunMetal: PBRMaterial,
+    darkSteel: PBRMaterial,
+    awpOlive: PBRMaterial,
+    scopeLens: PBRMaterial,
+    gloveMat: PBRMaterial,
+    sleeveMat: PBRMaterial,
+    skinMat: PBRMaterial,
+  ): void {
+    const group = new TransformNode('vm-sniper-awp', scene);
+    group.parent = this.root;
+    this.weaponGroups.set('sniper_awp', group);
+
+    // Zeytin yeşili taktik AWP şasisi, dipçik ve el kundağı
+    this.addBox('awp-chassis', scene, group, { w: 0.068, h: 0.072, d: 0.44 }, 0, -0.008, 0.08, awpOlive);
+    this.addBox('awp-stock', scene, group, { w: 0.056, h: 0.105, d: 0.26 }, 0, -0.024, -0.25, awpOlive);
+    this.addBox('awp-cheek', scene, group, { w: 0.058, h: 0.024, d: 0.12 }, 0, 0.036, -0.22, darkSteel);
+    this.addBox('awp-receiver', scene, group, { w: 0.054, h: 0.048, d: 0.26 }, 0, 0.034, 0.04, darkSteel);
+    // Kurma kolu (bolt handle)
+    this.addBox('awp-bolt-arm', scene, group, { w: 0.042, h: 0.014, d: 0.014 }, 0.042, 0.036, -0.02, gunMetal);
+    this.addBox('awp-bolt-knob', scene, group, { w: 0.022, h: 0.022, d: 0.022 }, 0.062, 0.032, -0.02, darkSteel);
+
+    // Uzun ağır namlu + büyük namlu freni + 5'lik kompakt şarjör
+    this.addBarrel('awp-barrel', scene, group, 0.028, 0.48, 0, 0.028, 0.5, darkSteel);
+    this.addBox('awp-muzzle-brake', scene, group, { w: 0.042, h: 0.036, d: 0.075 }, 0, 0.028, 0.76, gunMetal);
+    this.addBox('awp-mag', scene, group, { w: 0.042, h: 0.085, d: 0.082 }, 0, -0.072, 0.08, darkSteel);
+
+    // Üst teleskopik dürbün (montaj halkaları + gövde + ön/arka mercek çanı)
+    this.addBox('awp-ring-1', scene, group, { w: 0.036, h: 0.032, d: 0.02 }, 0, 0.068, -0.02, darkSteel);
+    this.addBox('awp-ring-2', scene, group, { w: 0.036, h: 0.032, d: 0.02 }, 0, 0.068, 0.13, darkSteel);
+    this.addBarrel('awp-scope-tube', scene, group, 0.036, 0.28, 0, 0.092, 0.06, darkSteel);
+    this.addBarrel('awp-scope-front', scene, group, 0.052, 0.08, 0, 0.092, 0.22, darkSteel);
+    this.addBarrel('awp-scope-rear', scene, group, 0.044, 0.05, 0, 0.092, -0.09, darkSteel);
+    this.addBarrel('awp-scope-lens', scene, group, 0.038, 0.01, 0, 0.092, -0.114, scopeLens);
+
+    // Eldivenli eller
+    const leftHand = this.addBox('awp-left-hand', scene, group, { w: 0.082, h: 0.068, d: 0.095 }, -0.022, -0.04, 0.24, gloveMat);
+    leftHand.rotation.set(0.12, 0.18, -0.2);
+    const leftWrist = this.addBox('awp-left-wrist', scene, group, { w: 0.066, h: 0.058, d: 0.09 }, -0.075, -0.092, 0.15, skinMat);
+    leftWrist.rotation.set(0.32, 0.4, -0.2);
+    const leftForearm = this.addBox('awp-left-forearm', scene, group, { w: 0.088, h: 0.082, d: 0.28 }, -0.165, -0.18, 0.01, sleeveMat);
+    leftForearm.rotation.set(0.35, 0.44, -0.2);
+
+    this.muzzleFlashes.set('sniper_awp', this.createMuzzleFlash(scene, group, 0, 0.028, 0.83, 0.22));
+  }
+
+  private buildKnifeModel(
+    scene: Scene,
+    brightBlade: PBRMaterial,
+    darkSteel: PBRMaterial,
+    gloveMat: PBRMaterial,
+    sleeveMat: PBRMaterial,
+    skinMat: PBRMaterial,
+  ): void {
+    const group = new TransformNode('vm-knife-tactical', scene);
+    group.parent = this.root;
+    group.position.set(-0.02, 0.02, -0.04);
+    group.rotation.set(0.14, -0.35, 0.22);
+    this.weaponGroups.set('knife_tactical', group);
+
+    // Kabza, balçak (guard) ve parlak çelik taktik bıçak namlusu
+    this.addBox('knife-handle', scene, group, { w: 0.028, h: 0.034, d: 0.12 }, 0, -0.02, 0.02, darkSteel);
+    this.addBox('knife-guard', scene, group, { w: 0.048, h: 0.052, d: 0.014 }, 0, -0.012, 0.086, darkSteel);
+    this.addBox('knife-blade-main', scene, group, { w: 0.008, h: 0.036, d: 0.17 }, 0, -0.004, 0.175, brightBlade);
+    const tip = this.addBox('knife-blade-tip', scene, group, { w: 0.007, h: 0.026, d: 0.065 }, 0, 0.003, 0.28, brightBlade);
+    tip.rotation.x = -0.22;
+
+    // Eldivenli sağ el ve önkol
+    const hand = this.addBox('knife-hand', scene, group, { w: 0.068, h: 0.072, d: 0.09 }, 0.004, -0.032, 0.01, gloveMat);
+    hand.rotation.set(0.18, 0.1, 0);
+    const wrist = this.addBox('knife-wrist', scene, group, { w: 0.062, h: 0.058, d: 0.085 }, 0.02, -0.07, -0.07, skinMat);
+    wrist.rotation.set(0.28, -0.1, 0);
+    const forearm = this.addBox('knife-forearm', scene, group, { w: 0.084, h: 0.078, d: 0.25 }, 0.055, -0.14, -0.2, sleeveMat);
+    forearm.rotation.set(0.32, -0.14, 0);
   }
 
   private createMuzzleFlash(

@@ -23,6 +23,14 @@ describe('PlayerState', () => {
     expect(
       resolveMoveSpeed({ sprint: true, walkSlow: false, crouch: true }, DEFAULT_PLAYER_CONFIG),
     ).toBe(DEFAULT_PLAYER_CONFIG.crouchSpeed);
+
+    expect(
+      resolveMoveSpeed({ sprint: false, walkSlow: false, crouch: false }, DEFAULT_PLAYER_CONFIG, 1.12),
+    ).toBeCloseTo(DEFAULT_PLAYER_CONFIG.walkSpeed * 1.12);
+
+    expect(
+      resolveMoveSpeed({ sprint: false, walkSlow: false, crouch: false }, DEFAULT_PLAYER_CONFIG, 0.5),
+    ).toBeCloseTo(DEFAULT_PLAYER_CONFIG.walkSpeed * 0.5);
   });
 
   it('çömelme durumuna göre hedef göz hizasını döndürür', () => {

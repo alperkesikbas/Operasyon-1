@@ -1,6 +1,12 @@
+import { WeaponSlot } from '../data/weapons';
 import { TouchControlElements } from '../input/TouchInputProvider';
 import { WeaponHudSnapshot } from '../weapons/WeaponSystem';
 import { MinimapRadar, resolveZoneLabel } from './MinimapRadar';
+
+export interface MobileOverlayOptions {
+  container?: HTMLElement;
+  onToggleAudio?: () => boolean;
+}
 
 function formatClock(totalSeconds: number): string {
   const clamped = Math.max(0, Math.floor(totalSeconds));
@@ -13,9 +19,10 @@ function formatClock(totalSeconds: number): string {
  * CS2 tarzı minimal mobil FPS HUD:
  * - Sol üst: Dairesel 2D Canvas radar/minimap
  * - Üst orta: Bulunulan bölge adı + süre çubuğu
- * - Merkez: Dinamik 4 çizgili yeşil CS nişangahı + hasar/HEADSHOT geri bildirimi
- * - Alt orta: Can/Zırh (100 | 100) + Aktif Silah + Şarjör/Yedek Mermi (30 / 90)
- * - Sol alt: Sanal joystick | Sağ: Sade, yarı saydam ATEŞ/ŞARJÖR/1-2/ÇÖMEL/ZIPLA butonları
+ * - Sağ üst: Ses Aç/Kapat ikonu + 4 slotlu silah seçici (1 AK, 2 9MM, 3 AWP, 4 BIÇAK)
+ * - Merkez: Dinamik 4 çizgili yeşil CS nişangahı + tam ekran CS dürbün katmanı + hasar/HEADSHOT bildirimi
+ * - Alt orta: Can/Zırh (100 | 100) + Aktif Silah + Şarjör/Yedek Mermi (dikey ekranda butonlarla çakışmaz)
+ * - Sol alt: Sanal joystick | Sağ: ATEŞ / DÜRBÜN (AWP) / R / ÇÖMEL / ZIPLA butonları
  */
 export class MobileControlsOverlay {
   public readonly elements: TouchControlElements;
@@ -26,20 +33,39 @@ export class MobileControlsOverlay {
   private readonly timerEl: HTMLElement;
   private readonly hintEl: HTMLDivElement;
   private readonly crosshairEl: HTMLDivElement;
+  private readonly scopeOverlayEl: HTMLDivElement;
+  private readonly scopeZoomLabelEl: HTMLElement;
   private readonly hitFeedbackEl: HTMLDivElement;
   private readonly weaponNameEl: HTMLElement;
   private readonly ammoMagEl: HTMLElement;
+  private readonly ammoSlashEl: HTMLElement;
   private readonly ammoReserveEl: HTMLElement;
   private readonly reloadBarEl: HTMLElement;
+  private readonly scopeButtonEl: HTMLElement;
+  private readonly reloadButtonEl: HTMLElement;
+  private readonly audioToggleEl: HTMLButtonElement;
+  private readonly slotButtonMap = new Map<WeaponSlot, HTMLElement>();
+  private readonly onAudioClickBound: (e: Event) => void;
 
   private hitFeedbackTimer = 0;
   private roundTimerSeconds = 115; // 1:55 başlangıç sayacı
   private disposed = false;
 
-  constructor(container: HTMLElement = document.body) {
+  constructor(options: MobileOverlayOptions = {}) {
+    const container = options.container ?? document.body;
+
     this.root = document.createElement('div');
     this.root.id = 'controls-overlay';
     this.root.innerHTML = `
+      <div id="scope-overlay" aria-hidden="true">
+        <div class="scope-vignette"></div>
+        <div class="scope-line-h"></div>
+        <div class="scope-line-v"></div>
+        <div class="scope-ticks-h"></div>
+        <div class="scope-ticks-v"></div>
+        <div id="scope-zoom-label">2.5x</div>
+      </div>
+
       <div id="radar-wrapper" aria-label="Taktiksel radar">
         <canvas id="minimap-canvas" width="112" height="112"></canvas>
       </div>
@@ -48,6 +74,17 @@ export class MobileControlsOverlay {
         <span id="hud-zone-name">MID</span>
         <span class="top-sep">|</span>
         <span id="hud-timer">1:55</span>
+      </div>
+
+      <div id="top-right-controls">
+        <button id="btn-audio-toggle" type="button" class="hud-icon-btn" aria-label="Sesi aç veya kapat" title="Ses Aç/Kapat">🔊</button>
+      </div>
+
+      <div id="weapon-slot-bar" aria-label="Silah slotları">
+        <button id="btn-slot-1" type="button" class="slot-btn active" data-slot="1"><span class="slot-num">1</span>AK</button>
+        <button id="btn-slot-2" type="button" class="slot-btn" data-slot="2"><span class="slot-num">2</span>9MM</button>
+        <button id="btn-slot-3" type="button" class="slot-btn" data-slot="3"><span class="slot-num">3</span>AWP</button>
+        <button id="btn-slot-4" type="button" class="slot-btn" data-slot="4"><span class="slot-num">4</span>BIÇAK</button>
       </div>
 
       <div id="cs-crosshair" aria-hidden="true">
@@ -59,7 +96,7 @@ export class MobileControlsOverlay {
 
       <div id="hit-feedback" aria-live="polite"></div>
 
-      <div id="desktop-hint">Tıkla: Bakış Kilidi · Sol Tık: Ateş · R: Şarjör · 1-2: Silah · WASD · Space: Zıpla</div>
+      <div id="desktop-hint">Tıkla: Bakış Kilidi · Sol Tık: Ateş · Sağ Tık: Dürbün · R: Şarjör · 1-4 / Q: Silah · WASD · Space: Zıpla</div>
 
       <div id="touch-look-zone" aria-label="Kamera sürükleme alanı"></div>
 
@@ -79,14 +116,14 @@ export class MobileControlsOverlay {
         </div>
         <div class="hud-ammo-box">
           <span id="weapon-ammo-mag">30</span>
-          <span class="ammo-slash">/</span>
+          <span id="ammo-slash" class="ammo-slash">/</span>
           <span id="weapon-ammo-reserve">90</span>
           <div class="reload-track"><div id="reload-bar"></div></div>
         </div>
       </div>
 
       <div id="touch-weapon-buttons">
-        <button id="btn-switch" type="button" class="touch-btn touch-btn-sm">1 / 2</button>
+        <button id="btn-scope" type="button" class="touch-btn touch-btn-scope hidden">DÜRBÜN</button>
         <button id="btn-reload" type="button" class="touch-btn touch-btn-sm">R</button>
         <button id="btn-fire" type="button" class="touch-btn touch-btn-fire">ATEŞ</button>
       </div>
@@ -101,6 +138,19 @@ export class MobileControlsOverlay {
     const radarCanvas = this.requireElement('minimap-canvas') as HTMLCanvasElement;
     this.radar = new MinimapRadar(radarCanvas);
 
+    const slotButtons: Array<{ slot: WeaponSlot; element: HTMLElement }> = [
+      { slot: 1, element: this.requireElement('btn-slot-1') },
+      { slot: 2, element: this.requireElement('btn-slot-2') },
+      { slot: 3, element: this.requireElement('btn-slot-3') },
+      { slot: 4, element: this.requireElement('btn-slot-4') },
+    ];
+    for (const item of slotButtons) {
+      this.slotButtonMap.set(item.slot, item.element);
+    }
+
+    this.scopeButtonEl = this.requireElement('btn-scope');
+    this.reloadButtonEl = this.requireElement('btn-reload');
+
     this.elements = {
       joystickZone: this.requireElement('touch-joystick-zone'),
       joystickKnob: this.requireElement('touch-joystick-knob'),
@@ -108,19 +158,40 @@ export class MobileControlsOverlay {
       jumpButton: this.requireElement('btn-jump'),
       crouchButton: this.requireElement('btn-crouch'),
       fireButton: this.requireElement('btn-fire'),
-      reloadButton: this.requireElement('btn-reload'),
-      switchWeaponButton: this.requireElement('btn-switch'),
+      reloadButton: this.reloadButtonEl,
+      scopeButton: this.scopeButtonEl,
+      weaponSlotButtons: slotButtons,
     };
 
     this.zoneLabelEl = this.requireElement('hud-zone-name');
     this.timerEl = this.requireElement('hud-timer');
     this.hintEl = this.requireElement('desktop-hint') as HTMLDivElement;
     this.crosshairEl = this.requireElement('cs-crosshair') as HTMLDivElement;
+    this.scopeOverlayEl = this.requireElement('scope-overlay') as HTMLDivElement;
+    this.scopeZoomLabelEl = this.requireElement('scope-zoom-label');
     this.hitFeedbackEl = this.requireElement('hit-feedback') as HTMLDivElement;
     this.weaponNameEl = this.requireElement('weapon-name');
     this.ammoMagEl = this.requireElement('weapon-ammo-mag');
+    this.ammoSlashEl = this.requireElement('ammo-slash');
     this.ammoReserveEl = this.requireElement('weapon-ammo-reserve');
     this.reloadBarEl = this.requireElement('reload-bar');
+    this.audioToggleEl = this.requireElement('btn-audio-toggle') as HTMLButtonElement;
+
+    this.onAudioClickBound = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (options.onToggleAudio) {
+        const muted = options.onToggleAudio();
+        this.setAudioMuted(muted);
+      }
+    };
+    this.audioToggleEl.addEventListener('pointerdown', this.onAudioClickBound);
+  }
+
+  public setAudioMuted(muted: boolean): void {
+    this.audioToggleEl.textContent = muted ? '🔇' : '🔊';
+    this.audioToggleEl.classList.toggle('muted', muted);
+    this.audioToggleEl.setAttribute('aria-pressed', String(muted));
   }
 
   public setPointerLocked(locked: boolean): void {
@@ -128,18 +199,53 @@ export class MobileControlsOverlay {
   }
 
   public updateWeaponHud(snapshot: WeaponHudSnapshot): void {
+    const isScoped = snapshot.scopeLevel > 0;
+
+    // Dürbün açıkken normal yeşil 4 çizgili nişangah gizlenir, CS dürbün katmanı açılır
+    this.crosshairEl.classList.toggle('hidden', isScoped);
+    this.scopeOverlayEl.classList.toggle('visible', isScoped);
+    if (isScoped) {
+      this.scopeZoomLabelEl.textContent = snapshot.scopeLevel === 2 ? '5.5x' : '2.5x';
+    }
+
     const gapPx = Math.round(5 + snapshot.crosshairSpreadFactor * 18);
     this.crosshairEl.style.setProperty('--ch-gap', `${gapPx}px`);
 
-    this.weaponNameEl.textContent = `[${snapshot.slot}] ${snapshot.shortLabel}`;
-    if (snapshot.isReloading) {
-      this.ammoMagEl.textContent = '···';
-      this.ammoReserveEl.textContent = String(snapshot.reserveAmmo);
-    } else {
-      this.ammoMagEl.textContent = String(snapshot.ammoInMag);
-      this.ammoReserveEl.textContent = String(snapshot.reserveAmmo);
+    // 4 slot seçicide aktif silah vurgusu
+    for (const [slot, btn] of this.slotButtonMap.entries()) {
+      btn.classList.toggle('active', slot === snapshot.slot);
     }
-    this.ammoMagEl.classList.toggle('low-ammo', snapshot.ammoInMag <= 5 && !snapshot.isReloading);
+
+    // DÜRBÜN butonu yalnızca AWP seçiliyken görünür
+    this.scopeButtonEl.classList.toggle('hidden', !snapshot.hasScope);
+    this.scopeButtonEl.classList.toggle('active', isScoped);
+    this.scopeButtonEl.textContent =
+      snapshot.scopeLevel === 2 ? 'DÜRBÜN 2x' : snapshot.scopeLevel === 1 ? 'DÜRBÜN 1x' : 'DÜRBÜN';
+
+    // Bıçak seçiliyken şarjör butonu gizlenir
+    this.reloadButtonEl.classList.toggle('hidden', snapshot.isMelee);
+
+    this.weaponNameEl.textContent = `[${snapshot.slot}] ${snapshot.shortLabel}`;
+    if (snapshot.isMelee) {
+      this.ammoMagEl.textContent = '∞';
+      this.ammoSlashEl.style.display = 'none';
+      this.ammoReserveEl.textContent = '';
+      this.ammoMagEl.classList.remove('low-ammo');
+    } else {
+      this.ammoSlashEl.style.display = '';
+      if (snapshot.isReloading) {
+        this.ammoMagEl.textContent = '···';
+        this.ammoReserveEl.textContent = String(snapshot.reserveAmmo);
+      } else {
+        this.ammoMagEl.textContent = String(snapshot.ammoInMag);
+        this.ammoReserveEl.textContent = String(snapshot.reserveAmmo);
+      }
+      const lowThreshold = Math.max(1, Math.ceil(snapshot.magSize * 0.25));
+      this.ammoMagEl.classList.toggle(
+        'low-ammo',
+        snapshot.ammoInMag <= lowThreshold && !snapshot.isReloading,
+      );
+    }
 
     this.reloadBarEl.style.width = snapshot.isReloading
       ? `${Math.round(snapshot.reloadProgress * 100)}%`
@@ -185,6 +291,7 @@ export class MobileControlsOverlay {
       return;
     }
     this.disposed = true;
+    this.audioToggleEl.removeEventListener('pointerdown', this.onAudioClickBound);
     this.root.remove();
   }
 

@@ -1,3 +1,5 @@
+import { WeaponSlot } from '../data/weapons';
+
 /**
  * Mobil ve PC kontrollerinin ortak çıktı sözleşmesi.
  * Oyuncu kontrolcüsü girdinin dokunmatikten mi klavyeden mi geldiğini bilmez.
@@ -13,8 +15,10 @@ export interface InputState {
   jump: boolean;
   fire: boolean;
   reload: boolean;
-  weaponSlot: 1 | 2 | null;
+  weaponSlot: WeaponSlot | null;
   switchWeapon: boolean;
+  previousWeapon: boolean;
+  scopeToggle: boolean;
 }
 
 export interface IInputProvider {
@@ -37,5 +41,7 @@ export function createEmptyInputState(): InputState {
     reload: false,
     weaponSlot: null,
     switchWeapon: false,
+    previousWeapon: false,
+    scopeToggle: false,
   };
 }

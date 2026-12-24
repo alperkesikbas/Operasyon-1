@@ -1,3 +1,4 @@
+import { WeaponSlot } from '../data/weapons';
 import { IInputProvider, InputState } from './InputTypes';
 
 export interface KeyboardMouseOptions {
@@ -8,6 +9,7 @@ export interface KeyboardMouseOptions {
 /**
  * Masaüstü (PC) giriş sağlayıcısı:
  * - WASD ile hareket, Shift ile koşma, Alt ile yavaş yürüme, C/Ctrl ile çömelme, Space ile zıplama
+ * - 1-2-3-4 ile silah seçimi, Q ile önceki silaha dönüş, R ile şarjör, Sağ Tık ile dürbün
  * - Canvas tıklamasıyla Pointer Lock + fare hareketiyle birinci şahıs bakışı
  */
 export class KeyboardMouseProvider implements IInputProvider {
@@ -19,7 +21,9 @@ export class KeyboardMouseProvider implements IInputProvider {
   private pendingLookY = 0;
   private pendingJump = false;
   private pendingReload = false;
-  private pendingWeaponSlot: 1 | 2 | null = null;
+  private pendingWeaponSlot: WeaponSlot | null = null;
+  private pendingPreviousWeapon = false;
+  private pendingScopeToggle = false;
   private fireHeld = false;
   private pointerLocked = false;
   private disposed = false;
@@ -29,6 +33,7 @@ export class KeyboardMouseProvider implements IInputProvider {
   private readonly onMouseMoveBound: (event: MouseEvent) => void;
   private readonly onMouseDownBound: (event: MouseEvent) => void;
   private readonly onMouseUpBound: (event: MouseEvent) => void;
+  private readonly onContextMenuBound: (event: MouseEvent) => void;
   private readonly onCanvasClickBound: () => void;
   private readonly onPointerLockChangeBound: () => void;
   private readonly onWindowBlurBound: () => void;
@@ -38,17 +43,22 @@ export class KeyboardMouseProvider implements IInputProvider {
     this.onPointerLockChange = options.onPointerLockChange;
 
     this.onKeyDownBound = (event: KeyboardEvent) => {
-      if (event.code === 'Space' && !event.repeat) {
-        this.pendingJump = true;
-      }
-      if (event.code === 'KeyR' && !event.repeat) {
-        this.pendingReload = true;
-      }
-      if (event.code === 'Digit1' && !event.repeat) {
-        this.pendingWeaponSlot = 1;
-      }
-      if (event.code === 'Digit2' && !event.repeat) {
-        this.pendingWeaponSlot = 2;
+      if (!event.repeat) {
+        if (event.code === 'Space') {
+          this.pendingJump = true;
+        } else if (event.code === 'KeyR') {
+          this.pendingReload = true;
+        } else if (event.code === 'Digit1') {
+          this.pendingWeaponSlot = 1;
+        } else if (event.code === 'Digit2') {
+          this.pendingWeaponSlot = 2;
+        } else if (event.code === 'Digit3') {
+          this.pendingWeaponSlot = 3;
+        } else if (event.code === 'Digit4') {
+          this.pendingWeaponSlot = 4;
+        } else if (event.code === 'KeyQ') {
+          this.pendingPreviousWeapon = true;
+        }
       }
       this.pressedKeys.add(event.code);
     };
@@ -69,12 +79,20 @@ export class KeyboardMouseProvider implements IInputProvider {
       if (event.button === 0 && this.pointerLocked) {
         this.fireHeld = true;
       }
+      if (event.button === 2 && (this.pointerLocked || event.target === this.canvas)) {
+        event.preventDefault();
+        this.pendingScopeToggle = true;
+      }
     };
 
     this.onMouseUpBound = (event: MouseEvent) => {
       if (event.button === 0) {
         this.fireHeld = false;
       }
+    };
+
+    this.onContextMenuBound = (event: MouseEvent) => {
+      event.preventDefault();
     };
 
     this.onCanvasClickBound = () => {
@@ -105,6 +123,8 @@ export class KeyboardMouseProvider implements IInputProvider {
       this.pendingJump = false;
       this.pendingReload = false;
       this.pendingWeaponSlot = null;
+      this.pendingPreviousWeapon = false;
+      this.pendingScopeToggle = false;
       this.fireHeld = false;
     };
 
@@ -115,6 +135,7 @@ export class KeyboardMouseProvider implements IInputProvider {
     window.addEventListener('mouseup', this.onMouseUpBound);
     window.addEventListener('blur', this.onWindowBlurBound);
     this.canvas.addEventListener('click', this.onCanvasClickBound);
+    this.canvas.addEventListener('contextmenu', this.onContextMenuBound);
     document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
   }
 
@@ -153,6 +174,8 @@ export class KeyboardMouseProvider implements IInputProvider {
     out.fire = this.fireHeld;
     out.reload = this.pendingReload;
     out.weaponSlot = this.pendingWeaponSlot;
+    out.previousWeapon = this.pendingPreviousWeapon;
+    out.scopeToggle = this.pendingScopeToggle;
   }
 
   public resetFrameDeltas(): void {
@@ -161,6 +184,8 @@ export class KeyboardMouseProvider implements IInputProvider {
     this.pendingJump = false;
     this.pendingReload = false;
     this.pendingWeaponSlot = null;
+    this.pendingPreviousWeapon = false;
+    this.pendingScopeToggle = false;
   }
 
   public dispose(): void {
@@ -175,6 +200,7 @@ export class KeyboardMouseProvider implements IInputProvider {
     window.removeEventListener('mouseup', this.onMouseUpBound);
     window.removeEventListener('blur', this.onWindowBlurBound);
     this.canvas.removeEventListener('click', this.onCanvasClickBound);
+    this.canvas.removeEventListener('contextmenu', this.onContextMenuBound);
     document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
     this.pressedKeys.clear();
   }

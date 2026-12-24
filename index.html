@@ -95,6 +95,176 @@
         font-variant-numeric: tabular-nums;
       }
 
+      /* Tam Ekran CS2 Tarzı AWP Dürbün Katmanı */
+      #scope-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 12;
+        display: none;
+        pointer-events: none;
+      }
+
+      #scope-overlay.visible {
+        display: block;
+      }
+
+      .scope-vignette {
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(
+          circle at 50% 50%,
+          rgba(0, 0, 0, 0) 0%,
+          rgba(0, 0, 0, 0) 36vmin,
+          rgba(0, 0, 0, 0.45) 40vmin,
+          rgba(0, 0, 0, 0.98) 43vmin,
+          #000000 100%
+        );
+      }
+
+      .scope-line-h {
+        position: absolute;
+        top: 50%;
+        left: 0;
+        right: 0;
+        height: 1.5px;
+        background: rgba(8, 10, 12, 0.94);
+        transform: translateY(-50%);
+      }
+
+      .scope-line-v {
+        position: absolute;
+        left: 50%;
+        top: 0;
+        bottom: 0;
+        width: 1.5px;
+        background: rgba(8, 10, 12, 0.94);
+        transform: translateX(-50%);
+      }
+
+      .scope-ticks-h {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 24vmin;
+        height: 8px;
+        transform: translate(-50%, -50%);
+        background: repeating-linear-gradient(
+          to right,
+          transparent 0,
+          transparent 14px,
+          rgba(8, 10, 12, 0.85) 14px,
+          rgba(8, 10, 12, 0.85) 15px
+        );
+      }
+
+      .scope-ticks-v {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 8px;
+        height: 24vmin;
+        transform: translate(-50%, -50%);
+        background: repeating-linear-gradient(
+          to bottom,
+          transparent 0,
+          transparent 14px,
+          rgba(8, 10, 12, 0.85) 14px,
+          rgba(8, 10, 12, 0.85) 15px
+        );
+      }
+
+      #scope-zoom-label {
+        position: absolute;
+        top: calc(50% + 26vmin);
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 2px 8px;
+        border-radius: 4px;
+        background: rgba(10, 14, 18, 0.72);
+        color: #e6c687;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.6px;
+      }
+
+      /* Sağ Üst: Ses Aç/Kapat İkonu ve 4 Slotlu Silah Seçici */
+      #top-right-controls {
+        position: fixed;
+        top: max(10px, env(safe-area-inset-top));
+        right: max(12px, env(safe-area-inset-right));
+        z-index: 20;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        pointer-events: auto;
+        touch-action: none;
+      }
+
+      .hud-icon-btn {
+        width: 34px;
+        height: 32px;
+        border-radius: 7px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        background: rgba(14, 18, 24, 0.72);
+        color: #f0f4f8;
+        font-size: 15px;
+        line-height: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        touch-action: none;
+      }
+
+      .hud-icon-btn.muted {
+        background: rgba(120, 32, 28, 0.72);
+        border-color: rgba(255, 160, 150, 0.45);
+      }
+
+      #weapon-slot-bar {
+        position: fixed;
+        top: max(10px, env(safe-area-inset-top));
+        right: max(54px, calc(env(safe-area-inset-right) + 54px));
+        z-index: 20;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        pointer-events: auto;
+        touch-action: none;
+      }
+
+      .slot-btn {
+        height: 32px;
+        padding: 0 8px;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        background: rgba(14, 18, 24, 0.68);
+        color: rgba(235, 240, 246, 0.85);
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.3px;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        cursor: pointer;
+        touch-action: none;
+      }
+
+      .slot-btn .slot-num {
+        color: rgba(255, 255, 255, 0.5);
+        font-size: 9px;
+      }
+
+      .slot-btn.active {
+        background: rgba(220, 170, 48, 0.85);
+        border-color: #fff3d1;
+        color: #101418;
+      }
+
+      .slot-btn.active .slot-num {
+        color: #101418;
+      }
+
       /* Merkez: Dinamik 4 Çizgili CS Nişangah */
       #cs-crosshair {
         --ch-gap: 6px;
@@ -103,7 +273,12 @@
         left: 50%;
         width: 0;
         height: 0;
+        z-index: 16;
         pointer-events: none;
+      }
+
+      #cs-crosshair.hidden {
+        display: none;
       }
 
       .ch-line {
@@ -144,6 +319,7 @@
         position: fixed;
         top: calc(50% - 44px);
         left: 50%;
+        z-index: 18;
         transform: translateX(-50%);
         padding: 4px 10px;
         border-radius: 6px;
@@ -170,8 +346,9 @@
 
       #desktop-hint {
         position: fixed;
-        top: 44px;
+        top: 46px;
         left: 50%;
+        z-index: 16;
         transform: translateX(-50%);
         padding: 4px 10px;
         border-radius: 999px;
@@ -215,6 +392,7 @@
         position: fixed;
         left: max(16px, env(safe-area-inset-left));
         bottom: max(16px, env(safe-area-inset-bottom));
+        z-index: 18;
         width: 124px;
         height: 124px;
         display: flex;
@@ -250,13 +428,14 @@
         position: fixed;
         bottom: max(12px, env(safe-area-inset-bottom));
         left: 50%;
+        z-index: 17;
         transform: translateX(-50%);
         display: flex;
         align-items: center;
         gap: 14px;
         padding: 6px 14px;
         border-radius: 8px;
-        background: rgba(14, 18, 24, 0.68);
+        background: rgba(14, 18, 24, 0.72);
         border: 1px solid rgba(255, 255, 255, 0.14);
         color: #f0f4f8;
         backdrop-filter: blur(4px);
@@ -296,7 +475,7 @@
         display: flex;
         align-items: baseline;
         gap: 4px;
-        min-width: 68px;
+        min-width: 58px;
         justify-content: flex-end;
         font-variant-numeric: tabular-nums;
       }
@@ -344,6 +523,7 @@
         position: fixed;
         right: max(82px, calc(env(safe-area-inset-right) + 82px));
         bottom: max(16px, env(safe-area-inset-bottom));
+        z-index: 18;
         display: flex;
         flex-direction: column;
         align-items: flex-end;
@@ -356,6 +536,7 @@
         position: fixed;
         right: max(14px, env(safe-area-inset-right));
         bottom: max(16px, env(safe-area-inset-bottom));
+        z-index: 18;
         display: flex;
         flex-direction: column;
         gap: 8px;
@@ -368,7 +549,7 @@
         height: 40px;
         border-radius: 10px;
         border: 1px solid rgba(255, 255, 255, 0.26);
-        background: rgba(16, 20, 26, 0.42);
+        background: rgba(16, 20, 26, 0.46);
         color: rgba(244, 246, 248, 0.92);
         font-size: 10px;
         font-weight: 700;
@@ -377,10 +558,22 @@
         cursor: pointer;
       }
 
+      .touch-btn.hidden {
+        display: none;
+      }
+
       .touch-btn-sm {
         width: 54px;
         height: 34px;
         font-size: 10px;
+      }
+
+      .touch-btn-scope {
+        width: 68px;
+        height: 34px;
+        font-size: 10px;
+        background: rgba(24, 52, 82, 0.65);
+        border-color: rgba(158, 197, 254, 0.55);
       }
 
       .touch-btn-fire {
@@ -395,7 +588,7 @@
       }
 
       .touch-btn.active {
-        background: rgba(220, 170, 48, 0.75);
+        background: rgba(220, 170, 48, 0.8);
         border-color: #fff3d1;
         color: #101418;
       }
@@ -406,18 +599,50 @@
         transform: scale(0.95);
       }
 
+      /* Dikey (Portrait) ve Dar Ekranlar: Alt HUD ile Sağ Butonlar/Joystick Asla Çakışmaz */
       @media (max-width: 640px) {
+        #desktop-hint {
+          display: none;
+        }
         #radar-wrapper {
-          width: 84px;
-          height: 84px;
+          width: 78px;
+          height: 78px;
+        }
+        #weapon-slot-bar {
+          top: max(48px, calc(env(safe-area-inset-top) + 48px));
+          right: max(10px, env(safe-area-inset-right));
+        }
+        .slot-btn {
+          height: 28px;
+          padding: 0 6px;
+          font-size: 9px;
         }
         #bottom-hud-bar {
-          gap: 8px;
-          padding: 5px 10px;
-          bottom: 10px;
+          gap: 10px;
+          padding: 5px 12px;
+          bottom: max(8px, env(safe-area-inset-bottom));
         }
         .hud-weapon-pill {
-          display: none;
+          font-size: 10px;
+          padding: 2px 6px;
+        }
+        #touch-joystick-zone {
+          bottom: max(62px, calc(env(safe-area-inset-bottom) + 62px));
+          left: max(12px, env(safe-area-inset-left));
+          width: 112px;
+          height: 112px;
+        }
+        .joystick-ring {
+          width: 96px;
+          height: 96px;
+        }
+        #touch-weapon-buttons {
+          bottom: max(62px, calc(env(safe-area-inset-bottom) + 62px));
+          right: max(76px, calc(env(safe-area-inset-right) + 76px));
+        }
+        #touch-action-buttons {
+          bottom: max(62px, calc(env(safe-area-inset-bottom) + 62px));
+          right: max(10px, env(safe-area-inset-right));
         }
       }
 
