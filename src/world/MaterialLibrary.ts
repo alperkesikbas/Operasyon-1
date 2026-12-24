@@ -1,9 +1,26 @@
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Scene } from '@babylonjs/core/scene';
 import { MaterialKind } from '../data/desertMap.data';
 import { ProceduralPbrTextures, TextureFactory } from './TextureFactory';
+
+/**
+ * Dünya ölçekli UV kullanan (sünmeyen) duvar malzemeleri ve 1 doku tekrarının metre karşılığı.
+ * Bu malzemeler duvar dibinde ikinci UV kanalından (uv2) sahte AO tozu da okur.
+ * Ahşap kasa/kapı ve A/B tabelaları her yüzde tek panel gösterdiği için listede yoktur.
+ */
+export const WORLD_MAPPED_TILE_METERS: Partial<Record<MaterialKind, number>> = {
+  sandstone: 3.0,
+  sandstoneDark: 2.6,
+  trim: 2.0,
+  plaster: 4.0,
+  concrete: 2.0,
+};
+
+/** Duvar dibindeki toz/kararma şeridinin yüksekliği (m) */
+export const WALL_AO_HEIGHT = 1.4;
 
 /**
  * Önbellekli (cached) prosedürel PBR malzeme kütüphanesi.
@@ -17,14 +34,17 @@ export class MaterialLibrary {
 
   private readonly factory: TextureFactory;
   private readonly cache = new Map<MaterialKind, PBRMaterial>();
+  private readonly wallAo: DynamicTexture;
   private disposed = false;
 
-  constructor(scene: Scene) {
+  constructor(scene: Scene, groundSize: number = 80) {
     this.factory = new TextureFactory(scene);
+    this.wallAo = this.factory.createAoGradientTexture('wall-ao-gradient');
 
-    // Zemin PBR
-    const groundTex = this.factory.createDesertGroundTextures('ground', 101);
-    this.ground = this.buildPbr('pbr-desert-ground', scene, groundTex, 0.92, 0.0, 0.35);
+    // Zemin PBR (yaklaşık 4 m'de bir tekrar eden ince taneli kum)
+    const groundTiles = Math.max(1, Math.round(groundSize / 4));
+    const groundTex = this.factory.createDesertGroundTextures('ground', 101, groundTiles);
+    this.ground = this.buildPbr('pbr-desert-ground', scene, groundTex, 0.94, 0.0, 0.55);
 
     // Uzak dağlar (hafif mat PBR)
     this.mountain = new PBRMaterial('pbr-desert-mountain', scene);
@@ -32,11 +52,14 @@ export class MaterialLibrary {
     this.mountain.roughness = 0.96;
     this.mountain.metallic = 0.0;
 
-    // Gradyan gökyüzü kubbesi (ışıklandırmadan etkilenmez)
+    // Gökyüzü kubbesi: renkler mesh köşe renklerinden gelir (ışıktan etkilenmez)
     this.skyDome = new StandardMaterial('mat-sky-dome', scene);
-    this.skyDome.emissiveTexture = this.factory.createSkyDomeTexture('sky-dome');
     this.skyDome.disableLighting = true;
+    this.skyDome.emissiveColor = new Color3(1, 1, 1);
+    this.skyDome.diffuseColor = new Color3(0, 0, 0);
+    this.skyDome.specularColor = new Color3(0, 0, 0);
     this.skyDome.backFaceCulling = false;
+    this.skyDome.fogEnabled = false;
 
     // Harita blokları PBR önbelleği
     this.cache.set(
@@ -44,10 +67,10 @@ export class MaterialLibrary {
       this.buildPbr(
         'pbr-sandstone',
         scene,
-        this.factory.createSandstoneTextures('sandstone', [216, 189, 148], [164, 134, 96], 3, 2, 202),
+        this.factory.createSandstoneTextures('sandstone', [216, 189, 148], [150, 122, 88], 202, 8),
         0.88,
         0.0,
-        0.48,
+        0.9,
       ),
     );
     this.cache.set(
@@ -55,10 +78,10 @@ export class MaterialLibrary {
       this.buildPbr(
         'pbr-sandstone-dark',
         scene,
-        this.factory.createSandstoneTextures('sandstone-dark', [184, 152, 112], [134, 106, 74], 2, 2, 303),
+        this.factory.createSandstoneTextures('sandstone-dark', [186, 154, 114], [122, 96, 66], 303, 7),
         0.9,
         0.0,
-        0.52,
+        0.9,
       ),
     );
     this.cache.set(
@@ -69,7 +92,7 @@ export class MaterialLibrary {
         this.factory.createPlasterTextures('plaster', 404),
         0.9,
         0.0,
-        0.3,
+        0.6,
       ),
     );
     this.cache.set(
@@ -77,10 +100,10 @@ export class MaterialLibrary {
       this.buildPbr(
         'pbr-trim',
         scene,
-        this.factory.createSandstoneTextures('trim', [198, 170, 128], [148, 120, 84], 2, 1, 505),
+        this.factory.createSandstoneTextures('trim', [200, 172, 130], [140, 112, 78], 505, 5),
         0.86,
         0.0,
-        0.42,
+        0.85,
       ),
     );
     this.cache.set(
@@ -91,7 +114,7 @@ export class MaterialLibrary {
         this.factory.createConcreteTextures('concrete', 606),
         0.88,
         0.0,
-        0.55,
+        0.6,
       ),
     );
     this.cache.set(
@@ -102,7 +125,7 @@ export class MaterialLibrary {
         this.factory.createWoodCrateTextures('wood-crate', 707),
         0.82,
         1.0,
-        0.5,
+        0.7,
       ),
     );
     this.cache.set(
@@ -113,11 +136,26 @@ export class MaterialLibrary {
         this.factory.createWoodDoorTextures('wood-door', 808),
         0.84,
         1.0,
-        0.52,
+        0.7,
       ),
     );
     this.cache.set('siteA', this.buildSiteSignPbr('pbr-site-a', scene, 'A', '#b83227'));
     this.cache.set('siteB', this.buildSiteSignPbr('pbr-site-b', scene, 'B', '#2a5d8f'));
+
+    // Dünya ölçekli duvar malzemelerine duvar dibi toz/AO gradyanı (uv2) bağla
+    for (const [kind, meters] of Object.entries(WORLD_MAPPED_TILE_METERS)) {
+      const mat = this.cache.get(kind as MaterialKind);
+      if (mat && meters !== undefined) {
+        mat.ambientTexture = this.wallAo;
+        mat.ambientTextureStrength = 1.0;
+        mat.ambientTextureImpactOnAnalyticalLights = 0.85;
+      }
+    }
+  }
+
+  /** Malzeme dünya ölçekli UV kullanıyorsa doku tekrar boyunu (m), aksi halde null döner. */
+  public getWorldTileMeters(kind: MaterialKind): number | null {
+    return WORLD_MAPPED_TILE_METERS[kind] ?? null;
   }
 
   public get(kind: MaterialKind): PBRMaterial {

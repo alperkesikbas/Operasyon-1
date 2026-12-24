@@ -1,31 +1,37 @@
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
+import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Scene } from '@babylonjs/core/scene';
+import {
+  createTileableNoise,
+  heightFromRgba,
+  heightToNormalRgba,
+  mulberry32,
+  splitRowIntoBlocks,
+} from './NormalMapMath';
 
 export interface ProceduralPbrTextures {
   albedo: DynamicTexture;
+  /** Tangent-space Normal Map (yükseklik haritasından Sobel ile hesaplanır) */
   bump: DynamicTexture;
   metallicRoughness: DynamicTexture;
 }
 
+type Rgb = [number, number, number];
+
 const TEX_SIZE = 512;
 
-/**
- * Deterministik sözde-rastgele sayı üreteci (her yüklemede tutarlı doku üretimi).
- */
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+function clampByte(v: number): number {
+  return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
 }
 
 /**
  * 512x512 Canvas tabanlı, tamamen çevrimdışı çalışan PBR doku fabrikası.
- * Her malzeme için Albedo (renk), Normal/Bump (kabartma) ve Metallic-Roughness
- * (Yeşil kanal = pürüzlülük, Mavi kanal = metaliklik) haritalarını üretir.
+ * Her malzeme için:
+ * - Albedo (renk): keskin hatlı, dikişsiz (tileable) desen
+ * - Normal Map: önce gri tonlamalı yükseklik haritası çizilir, sonra Sobel filtresiyle
+ *   gerçek tangent-space normal haritasına dönüştürülür
+ * - Metallic-Roughness (Yeşil = pürüzlülük, Mavi = metaliklik)
+ * Dışarıdan hiçbir görsel dosyası indirilmez.
  */
 export class TextureFactory {
   private readonly scene: Scene;
@@ -36,201 +42,17 @@ export class TextureFactory {
     this.scene = scene;
   }
 
+  /**
+   * Keskin hatlı kumtaşı blok duvar dokusu (derz araları + blok başına ton farkı).
+   * Dünya ölçekli UV ile kullanılır; doku tekrar ölçeği mesh UV'lerinden gelir (uScale = 1).
+   */
   public createSandstoneTextures(
     id: string,
-    baseColor: [number, number, number],
-    mortarColor: [number, number, number],
-    uScale: number,
-    vScale: number,
+    baseColor: Rgb,
+    mortarColor: Rgb,
     seed: number,
+    rows: number = 8,
   ): ProceduralPbrTextures {
-    const rand = mulberry32(seed);
-    const albedo = this.allocTex(`${id}-albedo`, uScale, vScale);
-    const bump = this.allocTex(`${id}-bump`, uScale, vScale);
-    const mr = this.allocTex(`${id}-mr`, uScale, vScale);
-
-    const aCtx = albedo.getContext();
-    const bCtx = bump.getContext();
-    const mCtx = mr.getContext();
-
-    // Harç tabanı (alçak yükseklik, yüksek pürüzlülük)
-    aCtx.fillStyle = `rgb(${mortarColor[0]}, ${mortarColor[1]}, ${mortarColor[2]})`;
-    aCtx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
-    bCtx.fillStyle = '#383838';
-    bCtx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
-    // Babylon PBR: Green = roughness (240 = mat), Blue = metallic (0 = metal değil)
-    mCtx.fillStyle = 'rgb(0, 240, 0)';
-    mCtx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
-
-    // Düzensiz kumtaşı blok dizilimi
-    const rows = 8;
-    const rowH = TEX_SIZE / rows;
-    for (let r = 0; r < rows; r += 1) {
-      const y = r * rowH;
-      let x = r % 2 === 0 ? 0 : -48;
-      while (x < TEX_SIZE) {
-        const blockW = 84 + Math.floor(rand() * 58);
-        const shade = (rand() - 0.5) * 24;
-        const cr = Math.min(255, Math.max(0, Math.round(baseColor[0] + shade)));
-        const cg = Math.min(255, Math.max(0, Math.round(baseColor[1] + shade * 0.9)));
-        const cb = Math.min(255, Math.max(0, Math.round(baseColor[2] + shade * 0.8)));
-
-        const pad = 4;
-        aCtx.fillStyle = `rgb(${cr}, ${cg}, ${cb})`;
-        aCtx.fillRect(x + pad, y + pad, blockW - pad * 2, rowH - pad * 2);
-
-        // Taş bloğu üst parlama & alt gölge kenarı
-        aCtx.fillStyle = 'rgba(255, 248, 232, 0.14)';
-        aCtx.fillRect(x + pad, y + pad, blockW - pad * 2, 4);
-        aCtx.fillStyle = 'rgba(72, 52, 32, 0.18)';
-        aCtx.fillRect(x + pad, y + rowH - pad - 4, blockW - pad * 2, 4);
-
-        const hVal = 175 + Math.floor(rand() * 50);
-        bCtx.fillStyle = `rgb(${hVal}, ${hVal}, ${hVal})`;
-        bCtx.fillRect(x + pad, y + pad, blockW - pad * 2, rowH - pad * 2);
-
-        const rough = 205 + Math.floor(rand() * 35);
-        mCtx.fillStyle = `rgb(0, ${rough}, 0)`;
-        mCtx.fillRect(x + pad, y + pad, blockW - pad * 2, rowH - pad * 2);
-
-        x += blockW;
-      }
-    }
-
-    // Yıpranma ve kum gözenekleri
-    for (let i = 0; i < 2400; i += 1) {
-      const px = Math.floor(rand() * TEX_SIZE);
-      const py = Math.floor(rand() * TEX_SIZE);
-      const w = 1 + Math.floor(rand() * 4);
-      const h = 1 + Math.floor(rand() * 3);
-      aCtx.fillStyle = rand() > 0.5 ? 'rgba(85, 62, 38, 0.12)' : 'rgba(255, 245, 224, 0.1)';
-      aCtx.fillRect(px, py, w, h);
-      bCtx.fillStyle = rand() > 0.5 ? 'rgba(40, 40, 40, 0.22)' : 'rgba(235, 235, 235, 0.18)';
-      bCtx.fillRect(px, py, w, h);
-    }
-
-    // Alt kısımda ince toz / AO kararma gradyanı
-    const aoGrad = aCtx.createLinearGradient(0, 0, 0, TEX_SIZE);
-    aoGrad.addColorStop(0, 'rgba(255, 250, 240, 0.08)');
-    aoGrad.addColorStop(0.75, 'rgba(0, 0, 0, 0)');
-    aoGrad.addColorStop(1, 'rgba(78, 56, 34, 0.32)');
-    aCtx.fillStyle = aoGrad;
-    aCtx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
-
-    albedo.update();
-    bump.update();
-    mr.update();
-    return { albedo, bump, metallicRoughness: mr };
-  }
-
-  public createPlasterTextures(id: string, seed: number): ProceduralPbrTextures {
-    const rand = mulberry32(seed);
-    const albedo = this.allocTex(`${id}-albedo`, 2, 1);
-    const bump = this.allocTex(`${id}-bump`, 2, 1);
-    const mr = this.allocTex(`${id}-mr`, 2, 1);
-
-    const aCtx = albedo.getContext();
-    const bCtx = bump.getContext();
-    const mCtx = mr.getContext();
-
-    aCtx.fillStyle = '#e2cca8';
-    aCtx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
-    bCtx.fillStyle = '#909090';
-    bCtx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
-    mCtx.fillStyle = 'rgb(0, 225, 0)';
-    mCtx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
-
-    // Sıva yamaları ve güneş yıpranması
-    for (let i = 0; i < 60; i += 1) {
-      const px = rand() * TEX_SIZE;
-      const py = rand() * TEX_SIZE;
-      const rad = 24 + rand() * 56;
-      const grad = aCtx.createRadialGradient(px, py, 2, px, py, rad);
-      grad.addColorStop(0, rand() > 0.5 ? 'rgba(176, 142, 98, 0.16)' : 'rgba(255, 248, 232, 0.14)');
-      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      aCtx.fillStyle = grad;
-      aCtx.fillRect(px - rad, py - rad, rad * 2, rad * 2);
-    }
-
-    // İnce sıva pürüzü
-    for (let i = 0; i < 2800; i += 1) {
-      const px = Math.floor(rand() * TEX_SIZE);
-      const py = Math.floor(rand() * TEX_SIZE);
-      bCtx.fillStyle = rand() > 0.5 ? 'rgba(220, 220, 220, 0.2)' : 'rgba(55, 55, 55, 0.2)';
-      bCtx.fillRect(px, py, 2, 2);
-    }
-
-    // Alt kenar toz ve AO gölgesi
-    const ao = aCtx.createLinearGradient(0, 0, 0, TEX_SIZE);
-    ao.addColorStop(0, 'rgba(255, 250, 238, 0.1)');
-    ao.addColorStop(0.68, 'rgba(0, 0, 0, 0)');
-    ao.addColorStop(1, 'rgba(96, 70, 42, 0.42)');
-    aCtx.fillStyle = ao;
-    aCtx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
-
-    albedo.update();
-    bump.update();
-    mr.update();
-    return { albedo, bump, metallicRoughness: mr };
-  }
-
-  public createDesertGroundTextures(id: string, seed: number): ProceduralPbrTextures {
-    const rand = mulberry32(seed);
-    const albedo = this.allocTex(`${id}-albedo`, 16, 16);
-    const bump = this.allocTex(`${id}-bump`, 16, 16);
-    const mr = this.allocTex(`${id}-mr`, 16, 16);
-
-    const aCtx = albedo.getContext();
-    const bCtx = bump.getContext();
-    const mCtx = mr.getContext();
-
-    aCtx.fillStyle = '#cdb286';
-    aCtx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
-    bCtx.fillStyle = '#808080';
-    bCtx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
-    mCtx.fillStyle = 'rgb(0, 238, 0)';
-    mCtx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
-
-    // Hafif rüzgar kum dalgaları (seamless yatay)
-    for (let y = 0; y < TEX_SIZE; y += 6) {
-      const wave = Math.sin((y / TEX_SIZE) * Math.PI * 16) * 0.5 + 0.5;
-      aCtx.fillStyle = `rgba(176, 144, 98, ${0.05 + wave * 0.08})`;
-      aCtx.fillRect(0, y, TEX_SIZE, 3);
-      const bv = Math.round(112 + wave * 34);
-      bCtx.fillStyle = `rgba(${bv}, ${bv}, ${bv}, 0.35)`;
-      bCtx.fillRect(0, y, TEX_SIZE, 3);
-    }
-
-    // Tozlu / taşlı zemin lekeleri
-    for (let i = 0; i < 45; i += 1) {
-      const px = rand() * TEX_SIZE;
-      const py = rand() * TEX_SIZE;
-      const rad = 18 + rand() * 48;
-      const g = aCtx.createRadialGradient(px, py, 2, px, py, rad);
-      g.addColorStop(0, rand() > 0.45 ? 'rgba(148, 118, 78, 0.22)' : 'rgba(238, 220, 184, 0.2)');
-      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      aCtx.fillStyle = g;
-      aCtx.fillRect(px - rad, py - rad, rad * 2, rad * 2);
-    }
-
-    // İnce kum taneleri ve küçük çakıl taşları
-    for (let i = 0; i < 4200; i += 1) {
-      const px = Math.floor(rand() * TEX_SIZE);
-      const py = Math.floor(rand() * TEX_SIZE);
-      const sz = rand() > 0.94 ? 4 : 2;
-      aCtx.fillStyle = rand() > 0.5 ? 'rgba(112, 86, 54, 0.26)' : 'rgba(245, 230, 198, 0.22)';
-      aCtx.fillRect(px, py, sz, sz);
-      bCtx.fillStyle = rand() > 0.5 ? 'rgba(235, 235, 235, 0.3)' : 'rgba(35, 35, 35, 0.28)';
-      bCtx.fillRect(px, py, sz, sz);
-    }
-
-    albedo.update();
-    bump.update();
-    mr.update();
-    return { albedo, bump, metallicRoughness: mr };
-  }
-
-  public createConcreteTextures(id: string, seed: number): ProceduralPbrTextures {
     const rand = mulberry32(seed);
     const albedo = this.allocTex(`${id}-albedo`, 1, 1);
     const bump = this.allocTex(`${id}-bump`, 1, 1);
@@ -240,44 +62,255 @@ export class TextureFactory {
     const bCtx = bump.getContext();
     const mCtx = mr.getContext();
 
-    aCtx.fillStyle = '#9c988e';
+    // Harç (derz) tabanı: koyu renk, alçak yükseklik, çok mat
+    aCtx.fillStyle = `rgb(${mortarColor[0]}, ${mortarColor[1]}, ${mortarColor[2]})`;
     aCtx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
-    bCtx.fillStyle = '#888888';
+    bCtx.fillStyle = 'rgb(46, 46, 46)';
     bCtx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
-    mCtx.fillStyle = 'rgb(0, 224, 0)';
+    mCtx.fillStyle = 'rgb(0, 248, 0)';
     mCtx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
 
-    // Dökme beton lekeleri
-    for (let i = 0; i < 55; i += 1) {
-      const px = rand() * TEX_SIZE;
-      const py = rand() * TEX_SIZE;
-      const rad = 20 + rand() * 54;
-      const g = aCtx.createRadialGradient(px, py, 2, px, py, rad);
-      g.addColorStop(0, rand() > 0.5 ? 'rgba(66, 62, 56, 0.2)' : 'rgba(225, 220, 210, 0.16)');
-      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      aCtx.fillStyle = g;
-      aCtx.fillRect(px - rad, py - rad, rad * 2, rad * 2);
+    const rowH = TEX_SIZE / rows;
+    const joint = 3; // her kenarda 3 px → ~6 px derz
+
+    for (let r = 0; r < rows; r += 1) {
+      const y = r * rowH;
+      const widths = splitRowIntoBlocks(TEX_SIZE, 72, 156, rand);
+      let x = Math.floor(rand() * TEX_SIZE); // satır kaydırması (şaşırtmalı örgü)
+
+      for (const w of widths) {
+        const shade = (rand() - 0.5) * 30;
+        const warm = (rand() - 0.5) * 8;
+        const cr = clampByte(baseColor[0] + shade + warm);
+        const cg = clampByte(baseColor[1] + shade * 0.92);
+        const cb = clampByte(baseColor[2] + shade * 0.82 - warm);
+
+        const bx = x + joint;
+        const by = y + joint;
+        const bw = w - joint * 2;
+        const bh = rowH - joint * 2;
+
+        // Albedo: blok gövdesi + ince üst ışık / alt gölge kenarı (keskin)
+        aCtx.fillStyle = `rgb(${cr}, ${cg}, ${cb})`;
+        this.wrapRect(aCtx, bx, by, bw, bh);
+        aCtx.fillStyle = 'rgba(255, 246, 226, 0.12)';
+        this.wrapRect(aCtx, bx, by, bw, 2);
+        aCtx.fillStyle = 'rgba(70, 50, 30, 0.16)';
+        this.wrapRect(aCtx, bx, by + bh - 2, bw, 2);
+
+        // Yükseklik: 3 kademeli pah (bevel) → normal map'te belirgin taş kenarı
+        const top = 190 + Math.floor(rand() * 50);
+        bCtx.fillStyle = `rgb(${Math.round(top * 0.55)}, ${Math.round(top * 0.55)}, ${Math.round(top * 0.55)})`;
+        this.wrapRect(bCtx, bx, by, bw, bh);
+        bCtx.fillStyle = `rgb(${Math.round(top * 0.82)}, ${Math.round(top * 0.82)}, ${Math.round(top * 0.82)})`;
+        this.wrapRect(bCtx, bx + 1, by + 1, bw - 2, bh - 2);
+        bCtx.fillStyle = `rgb(${top}, ${top}, ${top})`;
+        this.wrapRect(bCtx, bx + 2, by + 2, bw - 4, bh - 4);
+
+        // Pürüzlülük: blok başına hafif fark
+        const rough = 205 + Math.floor(rand() * 35);
+        mCtx.fillStyle = `rgb(0, ${rough}, 0)`;
+        this.wrapRect(mCtx, bx, by, bw, bh);
+
+        // Kenar kırıkları (yıpranma): blok kenarında küçük oyuklar
+        const chips = Math.floor(rand() * 3);
+        for (let c = 0; c < chips; c += 1) {
+          const cw = 6 + Math.floor(rand() * 12);
+          const ch = 4 + Math.floor(rand() * 6);
+          const onTop = rand() > 0.5;
+          const cx = bx + Math.floor(rand() * Math.max(1, bw - cw));
+          const cy = onTop ? by : by + bh - ch;
+          aCtx.fillStyle = `rgb(${clampByte(cr - 26)}, ${clampByte(cg - 26)}, ${clampByte(cb - 24)})`;
+          this.wrapRect(aCtx, cx, cy, cw, ch);
+          bCtx.fillStyle = 'rgb(92, 92, 92)';
+          this.wrapRect(bCtx, cx, cy, cw, ch);
+        }
+
+        x = (x + w) % TEX_SIZE;
+      }
     }
 
-    // Kalıp çerçevesi ve ince çatlak çizgileri
-    aCtx.strokeStyle = 'rgba(55, 52, 48, 0.42)';
-    aCtx.lineWidth = 6;
-    aCtx.strokeRect(8, 8, TEX_SIZE - 16, TEX_SIZE - 16);
+    // Küçük gözenekler (1-2 px, keskin)
+    for (let i = 0; i < 900; i += 1) {
+      const px = Math.floor(rand() * TEX_SIZE);
+      const py = Math.floor(rand() * TEX_SIZE);
+      const s = rand() > 0.8 ? 2 : 1;
+      aCtx.fillStyle = 'rgba(80, 58, 36, 0.35)';
+      aCtx.fillRect(px, py, s, s);
+      bCtx.fillStyle = 'rgba(30, 30, 30, 0.5)';
+      bCtx.fillRect(px, py, s, s);
+    }
 
-    aCtx.strokeStyle = 'rgba(42, 40, 38, 0.55)';
-    bCtx.strokeStyle = '#1e1e1e';
-    aCtx.lineWidth = 2;
+    // Piksel düzeyinde ince kum taneciği + çok düşük frekanslı dikişsiz ton farkı
+    const tint = createTileableNoise(6, seed + 11);
+    this.processPixels(albedo, (x, y, d, o) => {
+      const t = (tint(x / TEX_SIZE, y / TEX_SIZE) - 0.5) * 16;
+      const g = (rand() - 0.5) * 12;
+      d[o] = clampByte((d[o] ?? 0) + t + g);
+      d[o + 1] = clampByte((d[o + 1] ?? 0) + t * 0.92 + g);
+      d[o + 2] = clampByte((d[o + 2] ?? 0) + t * 0.8 + g);
+    });
+
+    albedo.update();
+    mr.update();
+    this.convertToNormalMap(bump, 2.6, 0.05, seed + 23);
+    return { albedo, bump, metallicRoughness: mr };
+  }
+
+  /**
+   * Sıvalı duvar: dikişsiz hafif ton farkı, ince sıva pürüzü ve keskin kenarlı
+   * dökülmüş sıva yamaları (altından taş görünür).
+   */
+  public createPlasterTextures(id: string, seed: number): ProceduralPbrTextures {
+    const rand = mulberry32(seed);
+    const albedo = this.allocTex(`${id}-albedo`, 1, 1);
+    const bump = this.allocTex(`${id}-bump`, 1, 1);
+    const mr = this.allocTex(`${id}-mr`, 1, 1);
+
+    mr.getContext().fillStyle = 'rgb(0, 228, 0)';
+    mr.getContext().fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+
+    const low = createTileableNoise(5, seed + 1);
+    const fine = createTileableNoise(64, seed + 2);
+    const peel = createTileableNoise(9, seed + 3);
+    const base: Rgb = [226, 204, 168];
+
+    this.processPixelPair(albedo, bump, (x, y, a, b, o) => {
+      const u = x / TEX_SIZE;
+      const v = y / TEX_SIZE;
+      const tone = (low(u, v) - 0.5) * 22;
+      const grain = (rand() - 0.5) * 10;
+      const f = fine(u, v);
+      const peeled = peel(u, v) < 0.2;
+      if (peeled) {
+        a[o] = clampByte(base[0] - 44 + grain);
+        a[o + 1] = clampByte(base[1] - 50 + grain);
+        a[o + 2] = clampByte(base[2] - 52 + grain);
+        const h = 70 + f * 30;
+        b[o] = b[o + 1] = b[o + 2] = clampByte(h);
+      } else {
+        a[o] = clampByte(base[0] + tone + grain);
+        a[o + 1] = clampByte(base[1] + tone * 0.94 + grain);
+        a[o + 2] = clampByte(base[2] + tone * 0.85 + grain);
+        const h = 160 + f * 40 + (rand() - 0.5) * 14;
+        b[o] = b[o + 1] = b[o + 2] = clampByte(h);
+      }
+      a[o + 3] = 255;
+      b[o + 3] = 255;
+    });
+
+    albedo.update();
+    mr.update();
+    this.convertToNormalMap(bump, 2.2, 0, seed);
+    return { albedo, bump, metallicRoughness: mr };
+  }
+
+  /**
+   * Çöl zemini: ince taneli kum, dikişsiz rüzgar dalgacıkları, tozlu lekeler ve çakıllar.
+   */
+  public createDesertGroundTextures(id: string, seed: number, tiles: number): ProceduralPbrTextures {
+    const rand = mulberry32(seed);
+    const albedo = this.allocTex(`${id}-albedo`, tiles, tiles);
+    const bump = this.allocTex(`${id}-bump`, tiles, tiles);
+    const mr = this.allocTex(`${id}-mr`, tiles, tiles);
+
+    mr.getContext().fillStyle = 'rgb(0, 240, 0)';
+    mr.getContext().fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+
+    const low = createTileableNoise(4, seed + 1);
+    const mid = createTileableNoise(16, seed + 2);
+    const fine = createTileableNoise(96, seed + 3);
+    const base: Rgb = [205, 178, 134];
+    const twoPi = Math.PI * 2;
+
+    this.processPixelPair(albedo, bump, (x, y, a, b, o) => {
+      const u = x / TEX_SIZE;
+      const v = y / TEX_SIZE;
+      const patch = low(u, v);
+      const m = mid(u, v);
+      // Tam sayı frekanslar + periyodik gürültü → dikişsiz rüzgar dalgacığı
+      const ripple = Math.sin((v * 9 + u * 2 + patch * 1.3) * twoPi);
+      const grain = rand() - 0.5;
+      const tone = (patch - 0.5) * 26 + (m - 0.5) * 12 + ripple * 3;
+
+      a[o] = clampByte(base[0] + tone + grain * 22);
+      a[o + 1] = clampByte(base[1] + tone * 0.92 + grain * 20);
+      a[o + 2] = clampByte(base[2] + tone * 0.8 + grain * 18);
+      a[o + 3] = 255;
+
+      const h = 128 + ripple * 14 + (fine(u, v) - 0.5) * 50 + grain * 40;
+      b[o] = b[o + 1] = b[o + 2] = clampByte(h);
+      b[o + 3] = 255;
+    });
+
+    // Küçük çakıl taşları (keskin, kabarık)
+    const aCtx = albedo.getContext();
+    const bCtx = bump.getContext();
+    for (let i = 0; i < 320; i += 1) {
+      const px = Math.floor(rand() * (TEX_SIZE - 6));
+      const py = Math.floor(rand() * (TEX_SIZE - 6));
+      const s = 2 + Math.floor(rand() * 3);
+      const dark = rand() > 0.45;
+      aCtx.fillStyle = dark ? 'rgb(132, 104, 72)' : 'rgb(228, 212, 182)';
+      aCtx.fillRect(px, py, s, s);
+      bCtx.fillStyle = 'rgb(225, 225, 225)';
+      bCtx.fillRect(px, py, s, s);
+    }
+
+    albedo.update();
+    mr.update();
+    this.convertToNormalMap(bump, 1.6, 0, seed);
+    return { albedo, bump, metallicRoughness: mr };
+  }
+
+  /**
+   * Dökme beton siper: dikişsiz leke/ton farkı, gözenekler ve keskin çatlaklar.
+   */
+  public createConcreteTextures(id: string, seed: number): ProceduralPbrTextures {
+    const rand = mulberry32(seed);
+    const albedo = this.allocTex(`${id}-albedo`, 1, 1);
+    const bump = this.allocTex(`${id}-bump`, 1, 1);
+    const mr = this.allocTex(`${id}-mr`, 1, 1);
+
+    mr.getContext().fillStyle = 'rgb(0, 226, 0)';
+    mr.getContext().fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+
+    const low = createTileableNoise(6, seed + 1);
+    const fine = createTileableNoise(48, seed + 2);
+    const base: Rgb = [158, 153, 143];
+
+    this.processPixelPair(albedo, bump, (x, y, a, b, o) => {
+      const u = x / TEX_SIZE;
+      const v = y / TEX_SIZE;
+      const tone = (low(u, v) - 0.5) * 30;
+      const grain = (rand() - 0.5) * 12;
+      const pore = rand() > 0.992;
+      a[o] = clampByte(base[0] + tone + grain - (pore ? 40 : 0));
+      a[o + 1] = clampByte(base[1] + tone + grain - (pore ? 40 : 0));
+      a[o + 2] = clampByte(base[2] + tone * 0.95 + grain - (pore ? 38 : 0));
+      a[o + 3] = 255;
+      const h = 150 + (fine(u, v) - 0.5) * 40 + grain - (pore ? 90 : 0);
+      b[o] = b[o + 1] = b[o + 2] = clampByte(h);
+      b[o + 3] = 255;
+    });
+
+    // Keskin ince çatlaklar (doku kenarına taşmadan)
+    const aCtx = albedo.getContext();
+    const bCtx = bump.getContext();
+    aCtx.strokeStyle = 'rgba(58, 55, 50, 0.7)';
+    bCtx.strokeStyle = 'rgb(30, 30, 30)';
+    aCtx.lineWidth = 1.5;
     bCtx.lineWidth = 2;
-    for (let c = 0; c < 6; c += 1) {
-      let cx = 40 + rand() * (TEX_SIZE - 80);
-      let cy = 40 + rand() * (TEX_SIZE - 80);
+    for (let c = 0; c < 5; c += 1) {
+      let cx = 70 + rand() * (TEX_SIZE - 140);
+      let cy = 70 + rand() * (TEX_SIZE - 140);
       aCtx.beginPath();
       bCtx.beginPath();
       aCtx.moveTo(cx, cy);
       bCtx.moveTo(cx, cy);
-      for (let s = 0; s < 5; s += 1) {
-        cx += (rand() - 0.5) * 48;
-        cy += (rand() - 0.5) * 48;
+      for (let s = 0; s < 6; s += 1) {
+        cx = Math.min(TEX_SIZE - 10, Math.max(10, cx + (rand() - 0.5) * 40));
+        cy = Math.min(TEX_SIZE - 10, Math.max(10, cy + (rand() - 0.5) * 40));
         aCtx.lineTo(cx, cy);
         bCtx.lineTo(cx, cy);
       }
@@ -285,19 +318,9 @@ export class TextureFactory {
       bCtx.stroke();
     }
 
-    // Gözenekler
-    for (let i = 0; i < 2000; i += 1) {
-      const px = Math.floor(rand() * TEX_SIZE);
-      const py = Math.floor(rand() * TEX_SIZE);
-      aCtx.fillStyle = rand() > 0.5 ? 'rgba(45, 42, 38, 0.22)' : 'rgba(235, 232, 225, 0.18)';
-      aCtx.fillRect(px, py, 3, 2);
-      bCtx.fillStyle = rand() > 0.5 ? '#555555' : '#b8b8b8';
-      bCtx.fillRect(px, py, 2, 2);
-    }
-
     albedo.update();
-    bump.update();
     mr.update();
+    this.convertToNormalMap(bump, 2.0, 0, seed);
     return { albedo, bump, metallicRoughness: mr };
   }
 
@@ -323,6 +346,8 @@ export class TextureFactory {
       const grain = Math.sin(y * 0.18 + rand() * 0.4) * 14;
       aCtx.fillStyle = grain > 0 ? 'rgba(255, 226, 185, 0.08)' : 'rgba(62, 36, 14, 0.14)';
       aCtx.fillRect(0, y, TEX_SIZE, 2);
+      bCtx.fillStyle = grain > 0 ? 'rgba(170, 170, 170, 0.5)' : 'rgba(130, 130, 130, 0.5)';
+      bCtx.fillRect(0, y, TEX_SIZE, 2);
     }
 
     aCtx.strokeStyle = '#4a2e14';
@@ -385,8 +410,8 @@ export class TextureFactory {
     }
 
     albedo.update();
-    bump.update();
     mr.update();
+    this.convertToNormalMap(bump, 2.0, 0, seed);
     return { albedo, bump, metallicRoughness: mr };
   }
 
@@ -409,8 +434,11 @@ export class TextureFactory {
 
     // Dikey ahşap damarları
     for (let x = 0; x < TEX_SIZE; x += 4) {
-      aCtx.fillStyle = rand() > 0.5 ? 'rgba(30, 18, 8, 0.16)' : 'rgba(130, 88, 48, 0.12)';
+      const dark = rand() > 0.5;
+      aCtx.fillStyle = dark ? 'rgba(30, 18, 8, 0.16)' : 'rgba(130, 88, 48, 0.12)';
       aCtx.fillRect(x, 0, 2, TEX_SIZE);
+      bCtx.fillStyle = dark ? 'rgba(110, 110, 110, 0.5)' : 'rgba(165, 165, 165, 0.5)';
+      bCtx.fillRect(x, 0, 2, TEX_SIZE);
     }
 
     // Dikey kalas aralıkları
@@ -441,8 +469,8 @@ export class TextureFactory {
     }
 
     albedo.update();
-    bump.update();
     mr.update();
+    this.convertToNormalMap(bump, 2.0, 0, seed);
     return { albedo, bump, metallicRoughness: mr };
   }
 
@@ -458,30 +486,27 @@ export class TextureFactory {
     return tex;
   }
 
-  public createSkyDomeTexture(id: string): DynamicTexture {
-    const tex = this.allocTex(id, 1, 1);
+  /**
+   * Duvar dibi "sahte Ambient Occlusion" gradyanı.
+   * İkinci UV kanalıyla (uv2.v = yükseklik / aoHeight) okunur: v = 0 zemin (koyu toz),
+   * v ≥ 1 temiz duvar. Kenar sıkıştırma (clamp) sayesinde yüksek duvarlarda tekrar etmez.
+   */
+  public createAoGradientTexture(id: string): DynamicTexture {
+    const tex = new DynamicTexture(id, { width: 8, height: 128 }, this.scene, false);
     const ctx = tex.getContext();
-
-    // Sıcak çöl ufkundan berrak gökyüzü mavisine geçiş
-    const grad = ctx.createLinearGradient(0, 0, 0, TEX_SIZE);
-    grad.addColorStop(0.0, '#2c68b2');
-    grad.addColorStop(0.32, '#5c9ad4');
-    grad.addColorStop(0.5, '#b6d1e2');
-    grad.addColorStop(0.58, '#e8d4b0');
-    grad.addColorStop(0.7, '#d4b486');
-    grad.addColorStop(1.0, '#b99364');
+    const grad = ctx.createLinearGradient(0, 0, 0, 128);
+    // Canvas üstü = v 1 (temiz üst duvar), altı = v 0 (zemin birleşim tozu/gölgesi)
+    grad.addColorStop(0, 'rgb(255, 255, 255)');
+    grad.addColorStop(0.45, 'rgb(248, 242, 232)');
+    grad.addColorStop(0.78, 'rgb(178, 156, 126)');
+    grad.addColorStop(1, 'rgb(106, 86, 62)');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
-
-    // Yumuşak güneş parıltısı (üst-sağ ufuk üstü)
-    const sunGrad = ctx.createRadialGradient(350, 175, 8, 350, 175, 115);
-    sunGrad.addColorStop(0, 'rgba(255, 250, 225, 0.95)');
-    sunGrad.addColorStop(0.25, 'rgba(255, 236, 185, 0.45)');
-    sunGrad.addColorStop(1, 'rgba(255, 228, 170, 0)');
-    ctx.fillStyle = sunGrad;
-    ctx.fillRect(220, 45, 260, 260);
-
+    ctx.fillRect(0, 0, 8, 128);
     tex.update();
+    tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+    tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+    tex.coordinatesIndex = 1;
+    this.createdTextures.push(tex);
     return tex;
   }
 
@@ -500,11 +525,82 @@ export class TextureFactory {
     this.createdTextures.length = 0;
   }
 
+  /**
+   * Bump canvas'ındaki gri tonlamalı yükseklik haritasını Sobel ile normal map'e çevirir.
+   */
+  private convertToNormalMap(tex: DynamicTexture, strength: number, fineNoise: number, seed: number): void {
+    const ctx = tex.getContext();
+    const img = ctx.getImageData(0, 0, TEX_SIZE, TEX_SIZE);
+    const heights = heightFromRgba(img.data, TEX_SIZE, TEX_SIZE);
+    if (fineNoise > 0) {
+      const rand = mulberry32(seed);
+      for (let i = 0; i < heights.length; i += 1) {
+        heights[i] = (heights[i] ?? 0) + (rand() - 0.5) * fineNoise;
+      }
+    }
+    img.data.set(heightToNormalRgba(heights, TEX_SIZE, TEX_SIZE, strength));
+    ctx.putImageData(img, 0, 0);
+    tex.update();
+  }
+
+  /** Tek bir dokunun piksellerini yerinde düzenler. */
+  private processPixels(
+    tex: DynamicTexture,
+    fn: (x: number, y: number, data: Uint8ClampedArray, offset: number) => void,
+  ): void {
+    const ctx = tex.getContext();
+    const img = ctx.getImageData(0, 0, TEX_SIZE, TEX_SIZE);
+    for (let y = 0; y < TEX_SIZE; y += 1) {
+      for (let x = 0; x < TEX_SIZE; x += 1) {
+        fn(x, y, img.data, (y * TEX_SIZE + x) * 4);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  /** Albedo ve yükseklik dokularını aynı piksel döngüsünde birlikte üretir. */
+  private processPixelPair(
+    texA: DynamicTexture,
+    texB: DynamicTexture,
+    fn: (x: number, y: number, a: Uint8ClampedArray, b: Uint8ClampedArray, offset: number) => void,
+  ): void {
+    const ctxA = texA.getContext();
+    const ctxB = texB.getContext();
+    const imgA = ctxA.getImageData(0, 0, TEX_SIZE, TEX_SIZE);
+    const imgB = ctxB.getImageData(0, 0, TEX_SIZE, TEX_SIZE);
+    for (let y = 0; y < TEX_SIZE; y += 1) {
+      for (let x = 0; x < TEX_SIZE; x += 1) {
+        fn(x, y, imgA.data, imgB.data, (y * TEX_SIZE + x) * 4);
+      }
+    }
+    ctxA.putImageData(imgA, 0, 0);
+    ctxB.putImageData(imgB, 0, 0);
+  }
+
+  /** Yatayda doku kenarından taşan dikdörtgeni karşı kenara sarar (dikişsiz). */
+  private wrapRect(
+    ctx: ReturnType<DynamicTexture['getContext']>,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+  ): void {
+    if (w <= 0 || h <= 0) {
+      return;
+    }
+    ctx.fillRect(x, y, w, h);
+    if (x + w > TEX_SIZE) {
+      ctx.fillRect(x - TEX_SIZE, y, w, h);
+    }
+  }
+
   private allocTex(name: string, uScale: number, vScale: number): DynamicTexture {
     const tex = new DynamicTexture(name, { width: TEX_SIZE, height: TEX_SIZE }, this.scene, true);
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
     tex.uScale = uScale;
     tex.vScale = vScale;
-    tex.anisotropicFilteringLevel = 4;
+    tex.anisotropicFilteringLevel = 8;
     this.createdTextures.push(tex);
     return tex;
   }

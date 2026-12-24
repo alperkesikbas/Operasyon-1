@@ -1,12 +1,15 @@
+import { VertexBuffer } from '@babylonjs/core/Buffers/buffer';
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
 import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
 import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight';
 import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
 import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent';
 import { ImageProcessingConfiguration } from '@babylonjs/core/Materials/imageProcessingConfiguration';
+import { RenderTargetTexture } from '@babylonjs/core/Materials/Textures/renderTargetTexture';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Scene } from '@babylonjs/core/scene';
@@ -15,13 +18,55 @@ import {
   BoxBlockData,
   DESERT_MAP_DATA,
   DesertMapDefinition,
+  MaterialKind,
 } from '../data/desertMap.data';
-import { MaterialLibrary } from './MaterialLibrary';
+import { buildArchGeometry } from './ArchGeometry';
+import { MaterialLibrary, WALL_AO_HEIGHT } from './MaterialLibrary';
+import { computeWorldBoxUvs } from './WorldUvMapping';
+
+type RgbTuple = [number, number, number];
+
+function lerpRgb(a: RgbTuple, b: RgbTuple, t: number): RgbTuple {
+  const k = t < 0 ? 0 : t > 1 ? 1 : t;
+  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+}
+
+/**
+ * Yükseklik açısı (-1..1) ve güneşe yakınlığa (0..1) göre sıcak çöl ufku → berrak mavi gökyüzü rengi.
+ */
+function skyColorAt(elevation: number, sunDot: number): RgbTuple {
+  const groundHaze: RgbTuple = [0.82, 0.71, 0.54];
+  const horizonWarm: RgbTuple = [0.94, 0.85, 0.7];
+  const lowSky: RgbTuple = [0.74, 0.85, 0.95];
+  const midSky: RgbTuple = [0.44, 0.7, 0.94];
+  const highSky: RgbTuple = [0.24, 0.54, 0.88];
+  const zenith: RgbTuple = [0.16, 0.42, 0.8];
+
+  let base: RgbTuple;
+  if (elevation < 0) {
+    base = lerpRgb(horizonWarm, groundHaze, Math.min(1, -elevation * 3.5));
+  } else if (elevation < 0.09) {
+    base = lerpRgb(horizonWarm, lowSky, elevation / 0.09);
+  } else if (elevation < 0.25) {
+    base = lerpRgb(lowSky, midSky, (elevation - 0.09) / 0.16);
+  } else if (elevation < 0.58) {
+    base = lerpRgb(midSky, highSky, (elevation - 0.25) / 0.33);
+  } else {
+    base = lerpRgb(highSky, zenith, (elevation - 0.58) / 0.42);
+  }
+
+  if (sunDot > 0 && elevation > -0.05) {
+    const halo = Math.pow(sunDot, 14) * 0.28 + Math.pow(sunDot, 110) * 0.58;
+    const sunColor: RgbTuple = [1.0, 0.96, 0.84];
+    base = lerpRgb(base, sunColor, Math.min(1, halo));
+  }
+  return base;
+}
 
 /**
  * "Kum Hisarı" — Modüler 3 Koridorlu Taktiksel Çöl Haritası.
- * Önbellekli PBR malzemeler, CS2 tarzı açılı güneş ışığı/gölge, gradyan gökyüzü kubbesi,
- * ACES tone mapping ve uzak çöl dağları ile haritayı kurar.
+ * Önbellekli PBR malzemeler, Sobel normal map, dünya ölçekli sünmeyen UV,
+ * tek parça kemerler, CS2 tarzı açılı güneş gölgesi ve sıcak ufuklu mavi gökyüzü ile haritayı kurar.
  */
 export class DesertMapBuilder {
   public readonly camera: FreeCamera | null;
@@ -41,13 +86,14 @@ export class DesertMapBuilder {
     createPreviewCamera: boolean = true,
   ) {
     this.mapData = mapData;
-    this.materials = new MaterialLibrary(scene);
+    this.materials = new MaterialLibrary(scene, mapData.groundSize);
 
-    // Sıcak çöl atmosferi ve uzak mesafe yumuşak çöl sisi
-    scene.clearColor = new Color4(0.68, 0.79, 0.9, 1);
-    scene.fogMode = Scene.FOGMODE_EXP2;
-    scene.fogDensity = 0.0046;
-    scene.fogColor = new Color3(0.86, 0.78, 0.66);
+    // Sis yalnızca uzak mesafede hafifçe devreye girer (harita içi net, ufuk puslu)
+    scene.clearColor = new Color4(0.62, 0.76, 0.92, 1);
+    scene.fogMode = Scene.FOGMODE_LINEAR;
+    scene.fogStart = 75;
+    scene.fogEnd = 320;
+    scene.fogColor = new Color3(0.9, 0.84, 0.72);
 
     // CS2 tarzı temiz sinematik renk dengesi (ACES Tone Mapping)
     const imgProc = scene.imageProcessingConfiguration;
@@ -67,26 +113,32 @@ export class DesertMapBuilder {
       this.camera = null;
     }
 
-    // Gölgelerin kararmaması için gökyüzü mavisi + sıcak kum yansıması dengesi
+    // Gölgelerin zifiri siyah olmaması için gökyüzü mavisi + sıcak kum yansıması dolgu ışığı
     this.hemiLight = new HemisphericLight('desert-sky-light', new Vector3(0.2, 1, -0.15), scene);
-    this.hemiLight.intensity = 0.82;
-    this.hemiLight.diffuse = new Color3(0.84, 0.91, 1.0);
-    this.hemiLight.groundColor = new Color3(0.64, 0.52, 0.36);
+    this.hemiLight.intensity = 0.74;
+    this.hemiLight.diffuse = new Color3(0.8, 0.88, 1.0);
+    this.hemiLight.groundColor = new Color3(0.66, 0.53, 0.36);
+    this.hemiLight.specular = new Color3(0, 0, 0);
 
-    // Sıcak, açılı güneş ışığı (zeminde ve duvarlarda belirgin çapraz gölgeler)
-    this.sunLight = new DirectionalLight('desert-sun-light', new Vector3(-0.62, -0.88, 0.48), scene);
-    this.sunLight.position = new Vector3(42, 54, -32);
-    this.sunLight.intensity = 2.6;
-    this.sunLight.diffuse = new Color3(1.0, 0.93, 0.79);
-    this.sunLight.specular = new Color3(0.95, 0.88, 0.74);
+    // Sıcak, alçak açılı güneş (~37° yükseklik) → zeminde uzun, belirgin çapraz gölgeler
+    const sunDir = new Vector3(-0.66, -0.6, 0.45).normalize();
+    this.sunLight = new DirectionalLight('desert-sun-light', sunDir, scene);
+    this.sunLight.position = sunDir.scale(-70);
+    this.sunLight.intensity = 2.7;
+    this.sunLight.diffuse = new Color3(1.0, 0.9, 0.74);
+    this.sunLight.specular = new Color3(0.9, 0.82, 0.68);
+    this.sunLight.autoUpdateExtends = true;
+    this.sunLight.autoCalcShadowZBounds = true;
 
-    // Mobil uyumlu yumuşak gölge haritası (1024px PCF)
+    // Mobil uyumlu keskin gölge haritası (1024px PCF). Harita statik olduğu için
+    // gölge haritası sahne hazır olduktan sonra yalnızca BİR KEZ çizilir (her karede değil).
     this.shadowGenerator = new ShadowGenerator(1024, this.sunLight);
     this.shadowGenerator.usePercentageCloserFiltering = true;
     this.shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_LOW;
-    this.shadowGenerator.bias = 0.0008;
-    this.shadowGenerator.normalBias = 0.02;
-    this.shadowGenerator.darkness = 0.18;
+    this.shadowGenerator.bias = 0.0006;
+    this.shadowGenerator.normalBias = 0.015;
+    this.shadowGenerator.darkness = 0.12;
+    this.shadowGenerator.transparencyShadow = false;
 
     this.buildSkyDome(scene);
     this.buildGround(scene);
@@ -94,6 +146,17 @@ export class DesertMapBuilder {
     this.buildArches(scene);
     this.buildEdgeRubble(scene);
     this.buildDistantMountains(scene);
+
+    scene.executeWhenReady(() => {
+      if (this.disposed) {
+        return;
+      }
+      const shadowMap = this.shadowGenerator.getShadowMap();
+      if (shadowMap) {
+        shadowMap.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
+        shadowMap.resetRefreshCounter();
+      }
+    });
   }
 
   public getMeshCount(): number {
@@ -124,12 +187,35 @@ export class DesertMapBuilder {
     this.materials.dispose();
   }
 
+  /**
+   * Sıcak ufuk geçişli açık mavi çöl gökyüzü kubbesi.
+   * Renkler her köşe noktasının yüksekliğine (elevation) göre hesaplanır:
+   * ufuk = sıcak kum beji, yukarı çıktıkça açık mavi → derin gök mavisi.
+   */
   private buildSkyDome(scene: Scene): void {
     const sky = MeshBuilder.CreateSphere(
       'desert-sky-dome',
-      { diameter: 340, segments: 14, sideOrientation: Mesh.BACKSIDE },
+      { diameter: 340, segments: 24, sideOrientation: Mesh.BACKSIDE },
       scene,
     );
+    const positions = sky.getVerticesData(VertexBuffer.PositionKind);
+    if (positions) {
+      const toSun = this.sunLight.direction.scale(-1).normalize();
+      const count = positions.length / 3;
+      const colors = new Float32Array(count * 4);
+      for (let i = 0; i < count; i += 1) {
+        const vx = (positions[i * 3] ?? 0) / 170;
+        const vy = (positions[i * 3 + 1] ?? 0) / 170;
+        const vz = (positions[i * 3 + 2] ?? 0) / 170;
+        const sunDot = Math.max(0, vx * toSun.x + vy * toSun.y + vz * toSun.z);
+        const c = skyColorAt(vy, sunDot);
+        colors[i * 4] = c[0];
+        colors[i * 4 + 1] = c[1];
+        colors[i * 4 + 2] = c[2];
+        colors[i * 4 + 3] = 1;
+      }
+      sky.setVerticesData(VertexBuffer.ColorKind, colors);
+    }
     sky.material = this.materials.skyDome;
     sky.infiniteDistance = true;
     sky.isPickable = false;
@@ -160,6 +246,7 @@ export class DesertMapBuilder {
       rock.position.set(x, h / 2, z);
       rock.rotation.y = idx * 0.85;
       rock.material = stoneMat;
+      this.applyWorldUvs(rock, 'sandstoneDark');
       rock.receiveShadows = true;
       rock.isPickable = false;
       rock.checkCollisions = false;
@@ -213,6 +300,7 @@ export class DesertMapBuilder {
     }
 
     mesh.material = this.materials.get(block.material);
+    this.applyWorldUvs(mesh, block.material);
     mesh.receiveShadows = true;
     mesh.checkCollisions = block.collidable ?? true;
 
@@ -220,8 +308,34 @@ export class DesertMapBuilder {
       this.shadowGenerator.addShadowCaster(mesh);
     }
 
+    mesh.computeWorldMatrix(true);
     mesh.freezeWorldMatrix();
     this.meshes.push(mesh);
+  }
+
+  /**
+   * Duvar/taş kutuların UV'lerini kendi metre boyutlarına göre dinamik ölçekler
+   * (uzun duvarlarda yatay sünmeyi önler) ve uv2 kanalına duvar dibi AO gradyanını yazar.
+   */
+  private applyWorldUvs(mesh: Mesh, material: MaterialKind): void {
+    const metersPerTile = this.materials.getWorldTileMeters(material);
+    if (metersPerTile === null) {
+      return;
+    }
+    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
+    const normals = mesh.getVerticesData(VertexBuffer.NormalKind);
+    if (!positions || !normals) {
+      return;
+    }
+    const { uvs, uvs2 } = computeWorldBoxUvs(positions, normals, {
+      metersPerTile,
+      offsetX: mesh.position.x,
+      offsetY: mesh.position.y,
+      offsetZ: mesh.position.z,
+      aoHeight: WALL_AO_HEIGHT,
+    });
+    mesh.setVerticesData(VertexBuffer.UVKind, uvs);
+    mesh.setVerticesData(VertexBuffer.UV2Kind, uvs2);
   }
 
   private buildArches(scene: Scene): void {
@@ -231,93 +345,58 @@ export class DesertMapBuilder {
   }
 
   /**
-   * Eski Orta Doğu mimarisinden esinlenen düşük poligonlu modüler kemerli geçit.
-   * İki taş sütun + kavisli üst taş kemer + üst korniş başlığından oluşur.
+   * Tek parça temiz taş kemer (iki sütun + yarım daire/elips kavisli üst taş gövde + üst korniş).
+   * Ayrı ayrı döndürülmüş kemer taşları yerine kapalı katı profil üretildiği için
+   * kapıların ve orta geçidin üzerinde hiçbir taş yamulmaz veya havada dağılmaz.
    */
   private createArchway(scene: Scene, arch: ArchwayData): void {
-    const root = new TransformNode(arch.id, scene);
-    root.position.set(arch.position.x, arch.position.y, arch.position.z);
-    if (arch.rotationY !== undefined) {
-      root.rotation.y = arch.rotationY;
-    }
-    this.nodes.push(root);
-
     const stoneMat = this.materials.get('sandstone');
     const trimMat = this.materials.get('trim');
-    const halfSpan = arch.openingWidth / 2;
-    const pillarOffsetX = halfSpan + arch.pillarWidth / 2;
+    const metersPerTile = this.materials.getWorldTileMeters('sandstone') ?? 3.0;
 
-    // Sol ve sağ taş sütunlar
-    const leftPillar = MeshBuilder.CreateBox(
-      `${arch.id}-pillar-l`,
-      { width: arch.pillarWidth, height: arch.pillarHeight, depth: arch.depth },
-      scene,
-    );
-    leftPillar.parent = root;
-    leftPillar.position.set(-pillarOffsetX, arch.pillarHeight / 2, 0);
-    leftPillar.material = stoneMat;
-    this.finalizeArchPiece(leftPillar, true);
+    const springY = Math.max(2.6, arch.pillarHeight - 0.55);
+    const rise = Math.min(1.25, arch.openingWidth * 0.22);
+    const topY = springY + rise + 0.65;
+    const rotY = arch.rotationY ?? 0;
 
-    const rightPillar = MeshBuilder.CreateBox(
-      `${arch.id}-pillar-r`,
-      { width: arch.pillarWidth, height: arch.pillarHeight, depth: arch.depth },
-      scene,
-    );
-    rightPillar.parent = root;
-    rightPillar.position.set(pillarOffsetX, arch.pillarHeight / 2, 0);
-    rightPillar.material = stoneMat;
-    this.finalizeArchPiece(rightPillar, true);
+    const geo = buildArchGeometry({
+      openingWidth: arch.openingWidth,
+      pillarWidth: arch.pillarWidth,
+      depth: arch.depth,
+      springY,
+      rise,
+      topY,
+      segments: 16,
+      metersPerTile,
+      aoHeight: WALL_AO_HEIGHT,
+    });
 
-    // Kavisli kemer taşları (pürüzsüz Orta Doğu kemeri kavisi + kilit taşı)
-    const archRise = Math.min(1.35, arch.openingWidth * 0.22);
-    const segmentCount = 7;
-    const segWidth = (arch.openingWidth / segmentCount) * 1.45;
+    const archBody = new Mesh(`${arch.id}-body`, scene);
+    const vertexData = new VertexData();
+    vertexData.positions = geo.positions;
+    vertexData.normals = geo.normals;
+    vertexData.uvs = geo.uvs;
+    vertexData.uvs2 = geo.uvs2;
+    vertexData.indices = geo.indices;
+    vertexData.applyToMesh(archBody);
 
-    for (let i = 0; i < segmentCount; i += 1) {
-      const t = (i + 0.5) / segmentCount; // 0..1
-      const angle = Math.PI * (1 - t); // soldan sağa yay (PI .. 0)
-      const segX = Math.cos(angle) * (halfSpan * 0.94);
-      const segY = arch.pillarHeight - 0.15 + Math.sin(angle) * archRise;
+    archBody.position.set(arch.position.x, arch.position.y, arch.position.z);
+    archBody.rotation.y = rotY;
+    archBody.material = stoneMat;
+    this.finalizeArchPiece(archBody, true);
 
-      // Yayın teğet eğimi: dx/dt ~ sin(angle), dy/dt ~ cos(angle) * (archRise / halfSpan)
-      const tangentAngle = Math.atan2(
-        Math.cos(angle) * archRise,
-        Math.sin(angle) * halfSpan,
-      );
-
-      const seg = MeshBuilder.CreateBox(
-        `${arch.id}-voussoir-${i}`,
-        { width: segWidth, height: 0.68, depth: arch.depth * 1.04 },
-        scene,
-      );
-      seg.parent = root;
-      seg.position.set(segX, segY, 0);
-      seg.rotation.z = tangentAngle;
-      seg.material = i === Math.floor(segmentCount / 2) ? trimMat : stoneMat;
-      this.finalizeArchPiece(seg, false);
-    }
-
-    // Kemer üstü yatay taş duvar başlığı (spandrel + korniş)
+    // Kemer üstü keskin taş korniş şeridi
     const totalWidth = arch.openingWidth + arch.pillarWidth * 2;
-    const crownY = arch.pillarHeight + archRise + 0.28;
-    const lintel = MeshBuilder.CreateBox(
-      `${arch.id}-lintel`,
-      { width: totalWidth, height: 0.85, depth: arch.depth },
-      scene,
-    );
-    lintel.parent = root;
-    lintel.position.set(0, crownY, 0);
-    lintel.material = stoneMat;
-    this.finalizeArchPiece(lintel, true);
-
+    const corniceHeight = 0.28;
     const cornice = MeshBuilder.CreateBox(
       `${arch.id}-cornice`,
-      { width: totalWidth + 0.35, height: 0.26, depth: arch.depth + 0.28 },
+      { width: totalWidth + 0.32, height: corniceHeight, depth: arch.depth + 0.24 },
       scene,
     );
-    cornice.parent = root;
-    cornice.position.set(0, crownY + 0.52, 0);
+    cornice.position.set(arch.position.x, arch.position.y + topY + corniceHeight / 2, arch.position.z);
+    cornice.rotation.y = rotY;
     cornice.material = trimMat;
+    this.applyWorldUvs(cornice, 'trim');
     this.finalizeArchPiece(cornice, false);
   }
 
