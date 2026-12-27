@@ -35,8 +35,9 @@ export interface CameraPunchProfile {
 }
 
 /**
- * CS2 tarzı sekme, öğrenilebilir AK-47M sprey deseni, duruş/hareket isabet cezaları,
- * yaylı viewmodel tepmesi, kamera aim-punch ve dinamik nişangâh katsayıları.
+ * CS2 tarzı sekme, öğrenilebilir AK-47M sprey deseni, 9MM kızak tepmesi, AWP sürgü döngüsü,
+ * bıçak savurma yayı, duruş/hareket isabet cezaları, yaylı viewmodel tepmesi,
+ * kamera aim-punch ve dinamik nişangâh katsayıları.
  */
 export const RECOIL_CONFIG = {
   /**
@@ -85,6 +86,43 @@ export const RECOIL_CONFIG = {
     { yaw: -0.0075, pitch: 0.002 },
   ] as readonly RecoilStep[],
 
+  /** 9MM tabanca için kısa keskin dikey tepme deseni (hızlı toparlanır) */
+  pistolRecoilPattern: [
+    { yaw: 0.0, pitch: 0.0088 },
+    { yaw: 0.0012, pitch: 0.0122 },
+    { yaw: -0.0014, pitch: 0.0144 },
+    { yaw: 0.0018, pitch: 0.0152 },
+    { yaw: -0.0016, pitch: 0.0132 },
+  ] as readonly RecoilStep[],
+
+  /** 9MM her atışta kısa kızak geri gitme (blowback) animasyonu */
+  pistolBlowback: {
+    travelZ: 0.044,
+    snapOutSeconds: 0.026,
+    returnSeconds: 0.072,
+  },
+
+  /** AWP tek atış sonrası kurma gecikmesine (~1.46s) uyumlu kısa sürgü çekme döngüsü */
+  awpBoltCycle: {
+    delaySeconds: 0.22,
+    durationSeconds: 0.84,
+    pullBackZ: 0.082,
+    liftAngleRad: 0.78,
+    bodyTiltZ: 0.085,
+    bodyDipY: 0.026,
+  },
+
+  /** Bıçak hızlı savurma yayı */
+  knifeSlash: {
+    durationSeconds: 0.24,
+    swingX: 0.23,
+    swingY: 0.052,
+    swingZ: 0.16,
+    rotX: 0.46,
+    rotY: -1.0,
+    rotZ: 0.78,
+  },
+
   /** Ateş kesilince eksponansiyel (yumuşak sönümlemeli) sekme toparlanma ayarları */
   recovery: {
     /** Saniyedeki eksponansiyel sprey indeksi sönüm katsayısı (exp(-rate * dt)) */
@@ -116,43 +154,43 @@ export const RECOIL_CONFIG = {
   /** Mermi ışınına (raycast) uygulanan gerçek sprey sapması ağırlıkları */
   bulletDeviation: {
     /** Birikmiş dikey sprey açısının mermi yoluna yansıma ağırlığı */
-    aimPitchWeight: 0.72,
+    aimPitchWeight: 0.84,
     /** Birikmiş yatay sprey açısının mermi yoluna yansıma ağırlığı */
-    aimYawWeight: 0.82,
+    aimYawWeight: 0.9,
     /** Anlık adım sekmesinin mermi yoluna yansıma ağırlığı */
-    stepPitchWeight: 0.28,
-    stepYawWeight: 0.35,
+    stepPitchWeight: 0.32,
+    stepYawWeight: 0.38,
     /** Birikmiş sprey açısının dikey tavanı (radyan) */
-    maxAccumulatedPitch: 0.145,
+    maxAccumulatedPitch: 0.165,
     /** Birikmiş sprey açısının yatay tavanı (radyan) */
-    maxAccumulatedYaw: 0.085,
+    maxAccumulatedYaw: 0.095,
   },
 
   /** Yaylı (spring-damper) viewmodel geri tepme katsayıları */
   viewmodelSpring: {
     rifle_ak: {
-      kickBackZ: 0.78,
-      kickPitchX: 1.65,
-      kickYawY: 0.58,
-      kickRollZ: 0.85,
-      stiffness: 230,
-      damping: 24,
+      kickBackZ: 0.98,
+      kickPitchX: 2.12,
+      kickYawY: 0.74,
+      kickRollZ: 1.06,
+      stiffness: 225,
+      damping: 23,
     },
     pistol_9mm: {
-      kickBackZ: 0.54,
-      kickPitchX: 1.28,
-      kickYawY: 0.32,
-      kickRollZ: 0.45,
-      stiffness: 260,
-      damping: 26,
+      kickBackZ: 0.62,
+      kickPitchX: 1.62,
+      kickYawY: 0.24,
+      kickRollZ: 0.36,
+      stiffness: 320,
+      damping: 30,
     },
     sniper_awp: {
-      kickBackZ: 1.32,
-      kickPitchX: 2.55,
-      kickYawY: 0.38,
-      kickRollZ: 0.72,
-      stiffness: 170,
-      damping: 20,
+      kickBackZ: 1.56,
+      kickPitchX: 2.85,
+      kickYawY: 0.44,
+      kickRollZ: 0.86,
+      stiffness: 160,
+      damping: 19,
     },
     knife_tactical: {
       kickBackZ: 0,
@@ -167,34 +205,34 @@ export const RECOIL_CONFIG = {
   /** Kısa kamera aim-punch ve mikro FOV tepki katsayıları */
   cameraPunch: {
     rifle_ak: {
-      cameraKickPitchScale: 0.56,
-      cameraKickYawScale: 0.48,
-      aimPunchPitch: 0.013,
-      aimPunchYaw: 0.0045,
-      fovKickRadians: 0.018,
-      punchStiffness: 280,
-      punchDamping: 27,
-      fovRecoveryRate: 15,
+      cameraKickPitchScale: 0.74,
+      cameraKickYawScale: 0.62,
+      aimPunchPitch: 0.0175,
+      aimPunchYaw: 0.0062,
+      fovKickRadians: 0.023,
+      punchStiffness: 265,
+      punchDamping: 25,
+      fovRecoveryRate: 14,
     },
     pistol_9mm: {
-      cameraKickPitchScale: 0.52,
-      cameraKickYawScale: 0.42,
-      aimPunchPitch: 0.0085,
-      aimPunchYaw: 0.0025,
-      fovKickRadians: 0.01,
-      punchStiffness: 310,
-      punchDamping: 29,
-      fovRecoveryRate: 17,
+      cameraKickPitchScale: 0.6,
+      cameraKickYawScale: 0.36,
+      aimPunchPitch: 0.0115,
+      aimPunchYaw: 0.0022,
+      fovKickRadians: 0.011,
+      punchStiffness: 350,
+      punchDamping: 32,
+      fovRecoveryRate: 20,
     },
     sniper_awp: {
-      cameraKickPitchScale: 0.75,
-      cameraKickYawScale: 0.35,
-      aimPunchPitch: 0.032,
-      aimPunchYaw: 0.006,
-      fovKickRadians: 0.036,
-      punchStiffness: 190,
-      punchDamping: 22,
-      fovRecoveryRate: 11,
+      cameraKickPitchScale: 0.88,
+      cameraKickYawScale: 0.4,
+      aimPunchPitch: 0.042,
+      aimPunchYaw: 0.0085,
+      fovKickRadians: 0.044,
+      punchStiffness: 175,
+      punchDamping: 20,
+      fovRecoveryRate: 10,
     },
     knife_tactical: {
       cameraKickPitchScale: 0,

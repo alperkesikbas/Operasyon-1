@@ -333,5 +333,31 @@ describe('WeaponSystem — CS2 Öğrenilebilir AK-47M Sprey Deseni ve Eksponansi
 
     expect(sprayingCrosshair).toBeGreaterThan(recoveredCrosshair);
   });
+
+  it('9MM hızlı toparlanan keskin dikey tepmeye, AWP mevcut atış süresine sığan sürgü döngüsüne sahiptir', () => {
+    // 9MM hızlı toparlanma: AK-47M'den daha yüksek recoveryRate ve kısa keskin dikey tepme
+    expect(WEAPONS.pistol_9mm.recoilRecoveryRate).toBeGreaterThan(WEAPONS.rifle_ak.recoilRecoveryRate);
+    expect(RECOIL_CONFIG.pistolRecoilPattern[0]!.pitch).toBeGreaterThan(0.007);
+    expect(Math.abs(RECOIL_CONFIG.pistolRecoilPattern[0]!.yaw)).toBe(0);
+
+    // 9MM kızak blowback süresi atış aralığından (60/380 ≈ 0.158s) kısa kalır
+    const pistolShotInterval = 60 / WEAPONS.pistol_9mm.rpm;
+    const blowbackTotal =
+      RECOIL_CONFIG.pistolBlowback.snapOutSeconds + RECOIL_CONFIG.pistolBlowback.returnSeconds;
+    expect(blowbackTotal).toBeLessThan(pistolShotInterval);
+
+    // AWP tek atış sürgü çekme döngüsü mevcut kurma gecikmesine (60/41 ≈ 1.46s) rahatça sığar
+    const awpShotInterval = 60 / WEAPONS.sniper_awp.rpm;
+    const boltTotal =
+      RECOIL_CONFIG.awpBoltCycle.delaySeconds + RECOIL_CONFIG.awpBoltCycle.durationSeconds;
+    expect(boltTotal).toBeLessThan(awpShotInterval);
+    expect(RECOIL_CONFIG.cameraPunch.sniper_awp.aimPunchPitch).toBeGreaterThan(
+      RECOIL_CONFIG.cameraPunch.rifle_ak.aimPunchPitch,
+    );
+
+    // Bıçak savurma yayı atış aralığından (60/150 = 0.4s) hızlıdır
+    const knifeInterval = 60 / WEAPONS.knife_tactical.rpm;
+    expect(RECOIL_CONFIG.knifeSlash.durationSeconds).toBeLessThan(knifeInterval);
+  });
 });
 

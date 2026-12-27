@@ -139,14 +139,8 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     airSpreadPenalty: 0.06,
     shotSpreadIncrement: 0.007,
     maxSpread: 0.065,
-    recoilRecoveryRate: 11.0,
-    recoilPattern: [
-      { yaw: 0.0, pitch: 0.006 },
-      { yaw: 0.0015, pitch: 0.009 },
-      { yaw: -0.0015, pitch: 0.011 },
-      { yaw: 0.0025, pitch: 0.012 },
-      { yaw: -0.002, pitch: 0.01 },
-    ],
+    recoilRecoveryRate: 14.5,
+    recoilPattern: [...RECOIL_CONFIG.pistolRecoilPattern],
   },
 
   sniper_awp: {
