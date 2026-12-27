@@ -13,7 +13,8 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@babylonjs/core": "^7.54.3"
+    "@babylonjs/core": "^7.54.3",
+    "@babylonjs/loaders": "^7.54.3"
   },
   "devDependencies": {
     "typescript": "^5.8.2",
