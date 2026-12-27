@@ -93,6 +93,11 @@ export class ShootingController {
       this.view.setActiveWeapon(this.weaponSystem.getActiveWeapon().id);
     }
 
+    // 1b. CS2 silah/bıçak inceleme animasyonu (F tuşu)
+    if (input.inspect) {
+      this.view.triggerInspect();
+    }
+
     // 2. Çift kademeli dürbün geçişi (Sağ tık / DÜRBÜN butonu)
     if (input.scopeToggle) {
       const nextScope = this.weaponSystem.toggleScope();
@@ -238,37 +243,47 @@ export class ShootingController {
     this.reusableRay.direction.copyFrom(this.spreadDir);
     this.reusableRay.length = shot.weapon.rangeFalloff.maxRange;
 
-    const pick = this.scene.pickWithRay(this.reusableRay, (mesh: AbstractMesh) => {
-      return mesh.isPickable && mesh.isVisible && mesh.isEnabled();
-    });
+    const pick = this.scene.pickWithRay(
+      this.reusableRay,
+      (mesh: AbstractMesh) => {
+        return mesh.isPickable && mesh.isVisible && mesh.isEnabled();
+      },
+      false,
+    );
 
     // Ateşli silahlarda CS2 süpersonik mermi izi (tracer) + boş pirinç kovan çıkışı
     if (shot.weapon.fireMode !== 'melee') {
-      const startOffR = shot.wasScoped ? 0.0 : 0.14;
-      const startOffU = shot.wasScoped ? -0.05 : -0.1;
-      this.tracerStart
-        .copyFrom(this.rayOrigin)
-        .addInPlaceFromFloats(
-          this.rightAxis.x * startOffR + this.upAxis.x * startOffU + this.rayDirection.x * 0.72,
-          this.rightAxis.y * startOffR + this.upAxis.y * startOffU + this.rayDirection.y * 0.72,
-          this.rightAxis.z * startOffR + this.upAxis.z * startOffU + this.rayDirection.z * 0.72,
-        );
-      if (pick && pick.hit && pick.pickedPoint) {
-        this.tracerEnd.copyFrom(pick.pickedPoint);
-      } else {
-        this.tracerEnd
+      const hitDist = pick && pick.hit ? pick.distance : 75;
+      // Yakın duvara ateş ederken tracer asla duvarın içine/arkasına başlamaz
+      if (hitDist > 1.25) {
+        const useSideOffset = !shot.wasScoped && hitDist > 2.4;
+        const startOffR = useSideOffset ? 0.12 : 0.0;
+        const startOffU = shot.wasScoped ? -0.025 : useSideOffset ? -0.08 : -0.04;
+        const forwardOff = Math.min(0.45, hitDist * 0.18);
+        this.tracerStart
           .copyFrom(this.rayOrigin)
           .addInPlaceFromFloats(
-            this.spreadDir.x * 75,
-            this.spreadDir.y * 75,
-            this.spreadDir.z * 75,
+            this.rightAxis.x * startOffR + this.upAxis.x * startOffU + this.spreadDir.x * forwardOff,
+            this.rightAxis.y * startOffR + this.upAxis.y * startOffU + this.spreadDir.y * forwardOff,
+            this.rightAxis.z * startOffR + this.upAxis.z * startOffU + this.spreadDir.z * forwardOff,
           );
+        if (pick && pick.hit && pick.pickedPoint) {
+          this.tracerEnd.copyFrom(pick.pickedPoint);
+        } else {
+          this.tracerEnd
+            .copyFrom(this.rayOrigin)
+            .addInPlaceFromFloats(
+              this.spreadDir.x * 75,
+              this.spreadDir.y * 75,
+              this.spreadDir.z * 75,
+            );
+        }
+        this.impacts.spawnTracer(
+          this.tracerStart,
+          this.tracerEnd,
+          shot.weapon.id === 'sniper_awp',
+        );
       }
-      this.impacts.spawnTracer(
-        this.tracerStart,
-        this.tracerEnd,
-        shot.weapon.id === 'sniper_awp',
-      );
 
       if (shot.weapon.id === 'sniper_awp') {
         // AWP kovanı sürgü geri çekilirken fırlar

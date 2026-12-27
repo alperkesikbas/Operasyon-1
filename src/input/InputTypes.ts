@@ -19,6 +19,7 @@ export interface InputState {
   switchWeapon: boolean;
   previousWeapon: boolean;
   scopeToggle: boolean;
+  inspect?: boolean;
 }
 
 export interface IInputProvider {
@@ -43,5 +44,6 @@ export function createEmptyInputState(): InputState {
     switchWeapon: false,
     previousWeapon: false,
     scopeToggle: false,
+    inspect: false,
   };
 }

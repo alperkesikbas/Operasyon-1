@@ -359,6 +359,9 @@ export class DesertMapBuilder {
     mainGround.material = this.materials.ground;
     mainGround.receiveShadows = true;
     mainGround.checkCollisions = true;
+    mainGround.isPickable = true;
+    mainGround.computeWorldMatrix(true);
+    mainGround.refreshBoundingInfo(true);
     mainGround.freezeWorldMatrix();
     this.meshes.push(mainGround);
 
@@ -370,6 +373,9 @@ export class DesertMapBuilder {
     );
     outerDesert.position.y = -0.08;
     outerDesert.material = this.materials.mountain;
+    outerDesert.isPickable = true;
+    outerDesert.computeWorldMatrix(true);
+    outerDesert.refreshBoundingInfo(true);
     outerDesert.freezeWorldMatrix();
     this.meshes.push(outerDesert);
   }
@@ -398,12 +404,14 @@ export class DesertMapBuilder {
     this.applyWorldUvs(mesh, block.material);
     mesh.receiveShadows = true;
     mesh.checkCollisions = block.collidable ?? true;
+    mesh.isPickable = true;
 
     if (block.castShadow !== false) {
       this.shadowGenerator.addShadowCaster(mesh);
     }
 
     mesh.computeWorldMatrix(true);
+    mesh.refreshBoundingInfo(true);
     mesh.freezeWorldMatrix();
     this.meshes.push(mesh);
 
@@ -502,8 +510,10 @@ export class DesertMapBuilder {
   private finalizeArchPiece(mesh: Mesh, collidable: boolean): void {
     mesh.receiveShadows = true;
     mesh.checkCollisions = collidable;
+    mesh.isPickable = true;
     this.shadowGenerator.addShadowCaster(mesh);
     mesh.computeWorldMatrix(true);
+    mesh.refreshBoundingInfo(true);
     mesh.freezeWorldMatrix();
     this.meshes.push(mesh);
   }

@@ -24,6 +24,7 @@ export class KeyboardMouseProvider implements IInputProvider {
   private pendingWeaponSlot: WeaponSlot | null = null;
   private pendingPreviousWeapon = false;
   private pendingScopeToggle = false;
+  private pendingInspect = false;
   private fireHeld = false;
   private pointerLocked = false;
   private disposed = false;
@@ -58,6 +59,8 @@ export class KeyboardMouseProvider implements IInputProvider {
           this.pendingWeaponSlot = 4;
         } else if (event.code === 'KeyQ') {
           this.pendingPreviousWeapon = true;
+        } else if (event.code === 'KeyF') {
+          this.pendingInspect = true;
         }
       }
       this.pressedKeys.add(event.code);
@@ -125,6 +128,7 @@ export class KeyboardMouseProvider implements IInputProvider {
       this.pendingWeaponSlot = null;
       this.pendingPreviousWeapon = false;
       this.pendingScopeToggle = false;
+      this.pendingInspect = false;
       this.fireHeld = false;
     };
 
@@ -180,6 +184,7 @@ export class KeyboardMouseProvider implements IInputProvider {
     out.weaponSlot = this.pendingWeaponSlot;
     out.previousWeapon = this.pendingPreviousWeapon;
     out.scopeToggle = this.pendingScopeToggle;
+    out.inspect = this.pendingInspect;
   }
 
   public resetFrameDeltas(): void {
@@ -190,6 +195,7 @@ export class KeyboardMouseProvider implements IInputProvider {
     this.pendingWeaponSlot = null;
     this.pendingPreviousWeapon = false;
     this.pendingScopeToggle = false;
+    this.pendingInspect = false;
   }
 
   public dispose(): void {

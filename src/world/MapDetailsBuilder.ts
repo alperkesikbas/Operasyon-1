@@ -79,7 +79,7 @@ export class MapDetailsBuilder {
         lip.rotation.y = rotY;
         lip.material = this.materials.get('sandstoneDark');
         this.applyWorldUvs(lip, 'sandstoneDark');
-        this.finalize(lip, false);
+        this.finalize(lip, false, true);
 
         // Üst taş pervaz / şapka (coping)
         const capH = block.size.height >= 4.5 ? 0.24 : 0.16;
@@ -96,7 +96,7 @@ export class MapDetailsBuilder {
         cap.rotation.y = rotY;
         cap.material = this.materials.get('trim');
         this.applyWorldUvs(cap, 'trim');
-        this.finalize(cap, true);
+        this.finalize(cap, true, true);
 
         // Yüksek sıvalı duvarlarda alt taş süpürgelik (plinth)
         if (block.material === 'plaster' && block.size.height >= 4.5 && !block.rotationY) {
@@ -113,7 +113,7 @@ export class MapDetailsBuilder {
           plinth.position.set(block.position.x, bottomY + baseH / 2, block.position.z);
           plinth.material = this.materials.get('sandstone');
           this.applyWorldUvs(plinth, 'sandstone');
-          this.finalize(plinth, false);
+          this.finalize(plinth, false, true);
         }
       }
 
@@ -162,7 +162,7 @@ export class MapDetailsBuilder {
     foot.rotation.y = rotY;
     foot.material = this.materials.get('concrete');
     this.applyWorldUvs(foot, 'concrete');
-    this.finalize(foot, true);
+    this.finalize(foot, true, true);
 
     // Üst pahlı taş kapak
     const topH = 0.14;
@@ -175,7 +175,7 @@ export class MapDetailsBuilder {
     topCap.rotation.y = rotY;
     topCap.material = this.materials.get('concrete');
     this.applyWorldUvs(topCap, 'concrete');
-    this.finalize(topCap, true);
+    this.finalize(topCap, true, true, true);
 
     // Ön ve arka yüzde boyalı sarı-siyah uyarı şeridi
     const stripeH = 0.2;
@@ -187,7 +187,7 @@ export class MapDetailsBuilder {
     stripe.position.set(block.position.x, baseY + height * 0.72, block.position.z);
     stripe.rotation.y = rotY;
     stripe.material = this.materials.hazardStripe;
-    this.finalize(stripe, false);
+    this.finalize(stripe, false, true);
   }
 
   /**
@@ -229,7 +229,7 @@ export class MapDetailsBuilder {
       col.position.set(x, h / 2, z);
       col.material = this.materials.get('sandstone');
       this.applyWorldUvs(col, 'sandstone');
-      this.finalize(col, true);
+      this.finalize(col, true, true, true);
     });
   }
 
@@ -264,7 +264,7 @@ export class MapDetailsBuilder {
       recess.position.set(x, y, z);
       recess.rotation.y = rotY;
       recess.material = this.materials.darkIron;
-      this.finalize(recess, false);
+      this.finalize(recess, false, true);
 
       // Taş denizlik ve üst lento
       const sill = MeshBuilder.CreateBox(
@@ -276,7 +276,7 @@ export class MapDetailsBuilder {
       sill.rotation.y = rotY;
       sill.material = this.materials.get('trim');
       this.applyWorldUvs(sill, 'trim');
-      this.finalize(sill, true);
+      this.finalize(sill, true, true);
 
       const header = MeshBuilder.CreateBox(
         `win-header-${idx}`,
@@ -287,7 +287,7 @@ export class MapDetailsBuilder {
       header.rotation.y = rotY;
       header.material = this.materials.get('trim');
       this.applyWorldUvs(header, 'trim');
-      this.finalize(header, true);
+      this.finalize(header, true, true);
 
       // İki yanda açık ahşap kepenk kanatları
       const shutterOffset = w / 2 + 0.28;
@@ -304,7 +304,7 @@ export class MapDetailsBuilder {
         );
         shutter.rotation.y = rotY;
         shutter.material = this.materials.get('woodDark');
-        this.finalize(shutter, true);
+        this.finalize(shutter, true, true);
       }
     });
   }
@@ -327,7 +327,7 @@ export class MapDetailsBuilder {
       );
       beam.position.set(12.2, 5.15, z);
       beam.material = this.materials.get('woodDark');
-      this.finalize(beam, true);
+      this.finalize(beam, true, true);
     }
 
     // 4) A Long girişinde güneş tentesi
@@ -350,7 +350,7 @@ export class MapDetailsBuilder {
     canopy.rotation.y = rotY;
     canopy.rotation.z = tiltZ;
     canopy.material = material;
-    this.finalize(canopy, true);
+    this.finalize(canopy, true, true);
 
     // Kumaşı tutan iki ahşap destek direği
     for (const sign of [-1, 1]) {
@@ -368,7 +368,7 @@ export class MapDetailsBuilder {
       spar.rotation.y = rotY;
       spar.rotation.z = tiltZ;
       spar.material = this.materials.get('woodDark');
-      this.finalize(spar, true);
+      this.finalize(spar, true, true);
     }
   }
 
@@ -422,7 +422,7 @@ export class MapDetailsBuilder {
       );
       body.position.set(x, y + 0.51, z);
       body.material = mat;
-      this.finalize(body, true);
+      this.finalize(body, true, true, true);
 
       // Varil alt temas gölgesi (Fake AO)
       this.addCoverContactAo(`barrel-ao-${idx}`, x, z, 1.12, 1.12, 0, y + 0.015);
@@ -436,11 +436,11 @@ export class MapDetailsBuilder {
         );
         ring.position.set(x, y + ry, z);
         ring.material = this.materials.darkIron;
-        this.finalize(ring, false);
+        this.finalize(ring, false, true);
       }
     });
 
-    // 2) Bariyer çevresinde yığılı kum torbaları (çarpışmasız görsel zenginlik)
+    // 2) Bariyer çevresinde yığılı ahşap sandık siperleri (mermiyi durdurur)
     const sandbags: Array<[number, number, number, number]> = [
       [-1.05, 0.16, -2.15, 0.24],
       [-1.15, 0.44, -2.2, 0.18],
@@ -458,7 +458,7 @@ export class MapDetailsBuilder {
       bag.position.set(x, y, z);
       bag.rotation.y = rotY;
       bag.material = this.materials.get('woodCrate');
-      this.finalize(bag, true);
+      this.finalize(bag, true, true);
     });
   }
 
@@ -580,7 +580,7 @@ export class MapDetailsBuilder {
       this.scene,
     );
     trunk.material = this.materials.palmTrunk;
-    this.finalize(trunk, true);
+    this.finalize(trunk, true, true);
 
     const crownPos = spine[spine.length - 1] ?? new Vector3(x, height, z);
 
@@ -821,14 +821,20 @@ export class MapDetailsBuilder {
     this.meshes.push(apron);
   }
 
-  private finalize(mesh: Mesh, castShadow: boolean): void {
+  private finalize(
+    mesh: Mesh,
+    castShadow: boolean,
+    pickable: boolean = false,
+    collidable: boolean = false,
+  ): void {
     mesh.receiveShadows = true;
-    mesh.checkCollisions = false;
-    mesh.isPickable = false;
+    mesh.checkCollisions = collidable;
+    mesh.isPickable = pickable;
     if (castShadow) {
       this.shadowGenerator.addShadowCaster(mesh);
     }
     mesh.computeWorldMatrix(true);
+    mesh.refreshBoundingInfo(true);
     mesh.freezeWorldMatrix();
     this.meshes.push(mesh);
   }

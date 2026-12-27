@@ -29,6 +29,7 @@ export class InputManager {
     this.combinedState.switchWeapon = false;
     this.combinedState.previousWeapon = false;
     this.combinedState.scopeToggle = false;
+    this.combinedState.inspect = false;
 
     for (const provider of this.providers) {
       this.scratchState.moveX = 0;
@@ -45,6 +46,7 @@ export class InputManager {
       this.scratchState.switchWeapon = false;
       this.scratchState.previousWeapon = false;
       this.scratchState.scopeToggle = false;
+      this.scratchState.inspect = false;
 
       provider.sample(this.scratchState);
 
@@ -64,6 +66,8 @@ export class InputManager {
         this.combinedState.previousWeapon || this.scratchState.previousWeapon;
       this.combinedState.scopeToggle =
         this.combinedState.scopeToggle || this.scratchState.scopeToggle;
+      this.combinedState.inspect =
+        Boolean(this.combinedState.inspect) || Boolean(this.scratchState.inspect);
       if (this.scratchState.weaponSlot !== null) {
         this.combinedState.weaponSlot = this.scratchState.weaponSlot;
       }
