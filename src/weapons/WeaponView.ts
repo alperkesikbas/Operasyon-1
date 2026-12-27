@@ -143,31 +143,31 @@ export const VIEWMODEL_ARM_CONFIG = {
       strapRadiusScale: 1.05,
     },
   },
-  /** Taktik/karambit bıçak CS2 oval kol + eldiven ölçüleri */
+  /** Kelebek bıçak CS2 yatay iki elli tutuş oval kol + eldiven ölçüleri */
   knife: {
     leftArm: {
-      elbow: { x: -0.45, y: -0.29, z: -0.22 },
-      midControl: { x: -0.34, y: -0.21, z: -0.12 },
-      wrist: { x: -0.215, y: -0.132, z: -0.035 },
-      elbowRadius: 0.08,
-      wristRadius: 0.037,
+      elbow: { x: -0.5, y: -0.28, z: -0.24 },
+      midControl: { x: -0.34, y: -0.15, z: -0.06 },
+      wrist: { x: -0.215, y: -0.055, z: 0.075 },
+      elbowRadius: 0.078,
+      wristRadius: 0.036,
       ovalSquash: 0.78,
       cuffStartT: 0.82,
       cuffEndT: 0.96,
-      cuffRadiusScale: 1.16,
+      cuffRadiusScale: 1.15,
       strapStartT: 0.955,
       strapRadiusScale: 1.05,
     },
     rightArm: {
-      elbow: { x: 0.24, y: -0.25, z: -0.34 },
-      midControl: { x: 0.135, y: -0.148, z: -0.21 },
-      wrist: { x: 0.026, y: -0.048, z: -0.094 },
-      elbowRadius: 0.08,
-      wristRadius: 0.038,
+      elbow: { x: 0.48, y: -0.28, z: -0.24 },
+      midControl: { x: 0.31, y: -0.145, z: -0.06 },
+      wrist: { x: 0.175, y: -0.048, z: 0.075 },
+      elbowRadius: 0.078,
+      wristRadius: 0.036,
       ovalSquash: 0.78,
       cuffStartT: 0.82,
       cuffEndT: 0.96,
-      cuffRadiusScale: 1.16,
+      cuffRadiusScale: 1.15,
       strapStartT: 0.955,
       strapRadiusScale: 1.05,
     },
@@ -690,41 +690,40 @@ export class WeaponView {
 
     if (this.butterflyRootNode && this.butterflySafeHandlePivot && this.butterflyBiteHandlePivot) {
       if (this.knifeFlipProgress > 0) {
-        // CS2 kelebek bıçak çekiş: iki sap V-şeklinde genişçe açılıp bilekte 1 tur çevrilerek kilitlenir
+        // CS2 kelebek bıçak çekiş: iki sap V-şeklinde açılıp bilekte çevrilerek yatay tutuşa kilitlenir
         const p = 1 - this.knifeFlipProgress; // 0 -> 1
         const openWave = Math.sin(Math.pow(p, 0.75) * Math.PI);
         const twirl = Math.sin(p * Math.PI * 2) * (1 - p);
-        this.butterflyRootNode.position.set(0, 0.016 + openWave * 0.03, 0.072 + openWave * 0.02);
-        this.butterflyRootNode.rotation.set(twirl * 0.62, openWave * 0.44, -openWave * 0.48);
-        this.butterflySafeHandlePivot.rotation.x = 0.08 + openWave * 0.62;
-        this.butterflyBiteHandlePivot.rotation.x = -0.14 - openWave * 2.05;
+        this.butterflyRootNode.position.set(0, openWave * 0.035, openWave * 0.02);
+        this.butterflyRootNode.rotation.set(twirl * 0.72, -openWave * 0.28, openWave * 0.42);
+        this.butterflySafeHandlePivot.rotation.x = 0.04 + openWave * 0.62;
+        this.butterflyBiteHandlePivot.rotation.x = -0.08 - openWave * 1.95;
       } else if (this.inspectProgress > 0 && this.activeWeapon === 'knife_tactical') {
-        // CS2 F-tuşu kelebek inceleme: görseldeki ikonik V-açılımıyla altın Tiger Tooth namluyu ışığa kaldırır
+        // CS2 F-tuşu kelebek inceleme: bıçağı kaldırıp iki siyah-altın sapı V açısıyla açar
         const p = 1 - this.inspectProgress;
         const holdWave = Math.sin(p * Math.PI);
         const shimmer = Math.sin(p * Math.PI * 3) * holdWave;
-        inspectOffX = -0.065 * holdWave;
-        inspectOffY = 0.062 * holdWave;
-        inspectOffZ = 0.025 * holdWave;
-        inspectRotY = 0.34 * holdWave + shimmer * 0.14;
-        inspectRotZ = -0.22 * holdWave;
-        this.butterflyRootNode.position.set(0, 0.016 + holdWave * 0.025, 0.072);
-        this.butterflyRootNode.rotation.set(shimmer * 0.16, holdWave * 0.28, -holdWave * 0.24);
-        // Görseldeki gibi iki siyah-altın sap net V açısıyla ayrılarak altın oyukları ve mafsalları gösterir
-        this.butterflySafeHandlePivot.rotation.x = 0.28 * holdWave + 0.08;
-        this.butterflyBiteHandlePivot.rotation.x = -0.82 * holdWave - 0.14;
+        inspectOffX = -0.04 * holdWave;
+        inspectOffY = 0.075 * holdWave;
+        inspectOffZ = 0.02 * holdWave;
+        inspectRotY = 0.16 * holdWave + shimmer * 0.1;
+        inspectRotZ = -0.1 * holdWave;
+        this.butterflyRootNode.position.set(0, holdWave * 0.025, 0);
+        this.butterflyRootNode.rotation.set(shimmer * 0.18, -holdWave * 0.18, holdWave * 0.28);
+        this.butterflySafeHandlePivot.rotation.x = 0.04 + 0.34 * holdWave;
+        this.butterflyBiteHandlePivot.rotation.x = -0.08 - 0.88 * holdWave;
       } else if (this.slashProgress > 0) {
         const arc = Math.sin((1 - this.slashProgress) * Math.PI);
-        this.butterflyRootNode.position.set(0, 0.016, 0.072);
-        this.butterflyRootNode.rotation.set(arc * 0.18, 0, -arc * 0.18);
-        this.butterflySafeHandlePivot.rotation.x = 0.06;
-        this.butterflyBiteHandlePivot.rotation.x = -0.14 - arc * 0.32;
+        this.butterflyRootNode.position.set(0, 0, 0);
+        this.butterflyRootNode.rotation.set(arc * 0.16, 0, -arc * 0.22);
+        this.butterflySafeHandlePivot.rotation.x = 0.04;
+        this.butterflyBiteHandlePivot.rotation.x = -0.08 - arc * 0.22;
       } else {
-        this.butterflyRootNode.position.set(0, 0.016, 0.072);
+        this.butterflyRootNode.position.set(0, 0, 0);
         this.butterflyRootNode.rotation.set(0, 0, 0);
-        // Bekleme pozunda hafif ayrık ikonik kelebek sap silüeti
-        this.butterflySafeHandlePivot.rotation.x = 0.07;
-        this.butterflyBiteHandlePivot.rotation.x = -0.15;
+        // Yatay CS2 tutuşunda saplar avuçta toplu, kuyrukta hafif ikonik ayrım
+        this.butterflySafeHandlePivot.rotation.x = 0.04;
+        this.butterflyBiteHandlePivot.rotation.x = -0.08;
       }
     }
 
@@ -2259,17 +2258,27 @@ export class WeaponView {
     strapMat: PBRMaterial,
     watchFaceMat: PBRMaterial,
   ): void {
+    // Simetrik iki elli CS2 bıçak duruşu için grup kamera X=0 merkezine hizalanır
     const { weaponNode, armsNode } = this.createWeaponRig(
       'knife_tactical',
       scene,
-      new Vector3(-0.042, 0.044, 0.068),
-      new Vector3(-0.04, -0.3, 0.16),
+      new Vector3(-0.185, -0.02, 0.02),
+      new Vector3(0, 0, 0),
     );
+
+    // Yatay CS2 sağ-el bıçak montaj düğümü:
+    // Saplar sağ yumruğun içinden sola uzanır, çift mafsal halkası yumruğun sağ kenarından çıkar,
+    // kavisli Tiger Tooth namlu sağa ve yukarı kıvrılarak geniş yüzünü kameraya çevirir.
+    const knifeMount = new TransformNode('butterfly-knife-mount', scene);
+    knifeMount.parent = weaponNode;
+    knifeMount.position.set(0.192, -0.024, 0.142);
+    knifeMount.rotation.set(-0.04, 1.34, 0.04);
+    knifeMount.scaling.set(0.88, 0.88, 0.88);
 
     // Kelebek bıçak ana çevirme düğümü (CS2 açılış çevirmesi, F inceleme ve savurma için)
     const knifeRoot = new TransformNode('butterfly-knife-root', scene);
-    knifeRoot.parent = weaponNode;
-    knifeRoot.position.set(0, 0.016, 0.072);
+    knifeRoot.parent = knifeMount;
+    knifeRoot.position.set(0, 0, 0);
     this.butterflyRootNode = knifeRoot;
 
     // 1) ÖZEL 3D POLİGON CS2 BUTTERFLY NAMLU (çift pahlı elmas kesit, içbükey clip-point uç,
@@ -2395,13 +2404,16 @@ export class WeaponView {
     this.buildButterflyHandleBar(scene, bitePivot, 'bite', -1, handleBlack, goldInlay, pivotSteel, true);
 
     // 4) ORTAK CS2 YASSI OVAL RİPSTOP KOLLAR + KATLI MANŞET + VELCRO/SAAT BANDI + MAT SİYAH ELDİVENLER
+    //    Görseldeki simetrik iki elli CS2 bıçak duruşu:
+    //    - Sol el açık, 4 parmak sağ-ileri uzanmış hazır pozda
+    //    - Sağ el yatay yumruk (el sırtı yukarı bakar), kelebek bıçak yatay kavranmış, namlu sağ-yukarı kıvrılır
     const K = VIEWMODEL_ARM_CONFIG.knife;
     this.buildOvalArmWithCuffAndStrap(
       scene,
       armsNode,
       'knife-l',
       K.leftArm,
-      new Vector3(-0.185, -0.1, 0.026),
+      new Vector3(-0.175, -0.042, 0.118),
       true,
       sleeveMat,
       cuffMat,
@@ -2414,7 +2426,7 @@ export class WeaponView {
       armsNode,
       'knife-r',
       K.rightArm,
-      new Vector3(0.018, -0.02, -0.026),
+      new Vector3(0.145, -0.032, 0.118),
       false,
       sleeveMat,
       cuffMat,
@@ -2423,32 +2435,116 @@ export class WeaponView {
       gloveMat,
     );
 
-    // Sağ el (kelebek bıçak saplarını alttan kavrar; mafsal halkalarını ve altın şeritleri kapatmaz)
-    const rPalm = this.addCapsule('knife-r-palm', scene, armsNode, 0.029, 0.082, 0.016, -0.016, -0.008, gloveMat);
-    rPalm.rotation.set(Math.PI / 2 + 0.16, -0.08, 0.1);
-    rPalm.scaling.set(0.86, 1.0, 1.04);
-    const rGuard = this.addCapsule('knife-r-guard', scene, armsNode, 0.011, 0.06, 0.04, -0.006, 0.0, guardMat);
-    rGuard.rotation.set(Math.PI / 2 + 0.16, -0.08, 0.1);
-    // Başparmak görseldeki gibi mafsal halkasının hemen altına yaslanır
-    this.addRoundedFingerSegment('knife-r-thumb-p', scene, armsNode, new Vector3(-0.008, 0.008, -0.016), new Vector3(-0.02, 0.022, 0.024), 0.0112, gloveMat);
-    this.addRoundedFingerSegment('knife-r-thumb-d', scene, armsNode, new Vector3(-0.02, 0.022, 0.024), new Vector3(-0.014, 0.03, 0.056), 0.0098, gloveMat);
+    // SAĞ EL (yatay yumruk: el sırtı & eklem koruması üstte, başparmak iç-sol yanda, 4 parmak alttan sapı kavrar)
+    const rPalm = this.addCapsule('knife-r-palm', scene, armsNode, 0.033, 0.088, 0.132, -0.022, 0.13, gloveMat);
+    rPalm.rotation.set(Math.PI / 2 - 0.06, -0.44, 0.14);
+    rPalm.scaling.set(1.12, 1.0, 0.68);
+
+    const rGuard = this.addCapsule('knife-r-guard', scene, armsNode, 0.011, 0.068, 0.128, 0.004, 0.146, guardMat);
+    rGuard.rotation.set(0.12, -0.44, Math.PI / 2 + 0.12);
+    rGuard.scaling.set(0.85, 1.0, 1.15);
+
+    // Sağ başparmak yumruğun sol-alt iç kenarından öne yaslanır (görseldeki başparmak silüeti)
+    this.addRoundedFingerSegment(
+      'knife-r-thumb-p',
+      scene,
+      armsNode,
+      new Vector3(0.098, -0.038, 0.106),
+      new Vector3(0.072, -0.03, 0.136),
+      0.012,
+      gloveMat,
+    );
+    this.addRoundedFingerSegment(
+      'knife-r-thumb-d',
+      scene,
+      armsNode,
+      new Vector3(0.072, -0.03, 0.136),
+      new Vector3(0.064, -0.016, 0.16),
+      0.0102,
+      gloveMat,
+    );
+
+    // Sağ elin 4 yuvarlak parmağı yumruğun önünden aşağı-içeri kıvrılarak bıçak sapını alttan sıkıca kavrar
     for (let f = 0; f < 4; f += 1) {
-      const fz = -0.04 + f * 0.021;
-      const fy = -0.018 + f * 0.006;
-      this.addRoundedFingerSegment(`knife-r-f-${f}-p`, scene, armsNode, new Vector3(0.012, fy - 0.012, fz), new Vector3(-0.02, fy - 0.006, fz), 0.0095, gloveMat);
-      this.addRoundedFingerSegment(`knife-r-f-${f}-d`, scene, armsNode, new Vector3(-0.02, fy - 0.006, fz), new Vector3(-0.018, fy + 0.01, fz + 0.004), 0.0085, gloveMat);
+      const fx = 0.096 + f * 0.022;
+      const fz = 0.166 - f * 0.008;
+      this.addRoundedFingerSegment(
+        `knife-r-f-${f}-p`,
+        scene,
+        armsNode,
+        new Vector3(fx, -0.01, fz),
+        new Vector3(fx - 0.004, -0.038, fz + 0.004),
+        0.0102,
+        gloveMat,
+      );
+      this.addRoundedFingerSegment(
+        `knife-r-f-${f}-d`,
+        scene,
+        armsNode,
+        new Vector3(fx - 0.004, -0.038, fz + 0.004),
+        new Vector3(fx + 0.006, -0.044, fz - 0.028),
+        0.0092,
+        gloveMat,
+      );
     }
 
-    // Sol denge eli (ekran sol-altından yarı kapalı CS2 bıçak duruşu)
-    const lPalm = this.addCapsule('knife-l-palm', scene, armsNode, 0.032, 0.086, -0.175, -0.092, 0.044, gloveMat);
-    lPalm.rotation.set(Math.PI / 2 + 0.24, 0.32, -0.22);
-    lPalm.scaling.set(1.0, 1.0, 0.68);
-    const lGuard = this.addCapsule('knife-l-guard', scene, armsNode, 0.011, 0.068, -0.175, -0.072, 0.082, guardMat);
-    lGuard.rotation.set(0.15, 0.34, Math.PI / 2 - 0.2);
-    this.addRoundedFingerSegment('knife-l-thumb', scene, armsNode, new Vector3(-0.146, -0.09, 0.032), new Vector3(-0.126, -0.074, 0.074), 0.011, gloveMat);
+    // SOL EL (görseldeki açık hazır CS2 el duruşu: el sırtı üst-sol, 4 parmak sağ-ileri düz uzanır)
+    const lPalm = this.addCapsule('knife-l-palm', scene, armsNode, 0.032, 0.09, -0.168, -0.034, 0.128, gloveMat);
+    lPalm.rotation.set(Math.PI / 2 - 0.12, 0.56, -0.26);
+    lPalm.scaling.set(1.06, 1.0, 0.6);
+
+    const lGuard = this.addCapsule('knife-l-guard', scene, armsNode, 0.01, 0.068, -0.155, -0.012, 0.148, guardMat);
+    lGuard.rotation.set(0.18, 0.54, Math.PI / 2 - 0.24);
+    lGuard.scaling.set(0.85, 1.0, 1.1);
+
+    // Sol başparmak elin iç-sağ kenarında öne uzanır
+    this.addRoundedFingerSegment(
+      'knife-l-thumb-p',
+      scene,
+      armsNode,
+      new Vector3(-0.145, -0.044, 0.116),
+      new Vector3(-0.114, -0.036, 0.148),
+      0.0112,
+      gloveMat,
+    );
+    this.addRoundedFingerSegment(
+      'knife-l-thumb-d',
+      scene,
+      armsNode,
+      new Vector3(-0.114, -0.036, 0.148),
+      new Vector3(-0.092, -0.028, 0.172),
+      0.0098,
+      gloveMat,
+    );
+
+    // Sol elin 4 uzun açık parmağı sağ-ileri hafif yukarı uzanır (görseldeki CS2 açık el silüeti)
+    const lFingerLens = [0.068, 0.076, 0.072, 0.058] as const;
     for (let f = 0; f < 4; f += 1) {
-      const fx = -0.198 + f * 0.017;
-      this.addRoundedFingerSegment(`knife-l-f-${f}`, scene, armsNode, new Vector3(fx, -0.082, 0.086), new Vector3(fx + 0.008, -0.104, 0.118), 0.0092, gloveMat);
+      const baseX = -0.132 - f * 0.014;
+      const baseY = -0.016 - f * 0.006;
+      const baseZ = 0.162 - f * 0.012;
+      const len = lFingerLens[f] ?? 0.066;
+      const midPt = new Vector3(baseX + len * 0.44, baseY + len * 0.18, baseZ + len * 0.34);
+      const tipPt = new Vector3(baseX + len * 0.88, baseY + len * 0.32, baseZ + len * 0.64);
+      const rScale = f === 3 ? 0.88 : 1.0;
+      this.addRoundedFingerSegment(
+        `knife-l-f-${f}-p`,
+        scene,
+        armsNode,
+        new Vector3(baseX, baseY, baseZ),
+        midPt,
+        0.0094 * rScale,
+        gloveMat,
+      );
+      this.addRoundedFingerSegment(
+        `knife-l-f-${f}-d`,
+        scene,
+        armsNode,
+        midPt,
+        tipPt,
+        0.0082 * rScale,
+        gloveMat,
+      );
     }
   }
 
