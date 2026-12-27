@@ -56,6 +56,8 @@ export interface GraphicsSettings {
   /** Maksimum DPR / çözünürlük ölçeği */
   resolutionScale: number;
   postProcessingEnabled: boolean;
+  /** Görüntü kenar keskinleştirme (Sharpen) */
+  sharpenEnabled: boolean;
   /** Mermi izi, kovan ve çarpma parçacığı yoğunluğu */
   effectDensity: EffectDensityId;
   showFps: boolean;
@@ -124,7 +126,7 @@ export const SETTINGS_LIMITS = {
     adsMultiplier: { min: 0.2, max: 2.0, step: 0.05 } as NumericRange,
   },
   graphics: {
-    resolutionScale: { min: 0.65, max: 2.0, step: 0.05 } as NumericRange,
+    resolutionScale: { min: 0.75, max: 2.0, step: 0.05 } as NumericRange,
   },
   audio: {
     masterVolume: { min: 0, max: 1, step: 0.05 } as NumericRange,
@@ -144,24 +146,31 @@ export const CROSSHAIR_COLOR_PRESETS: ReadonlyArray<{ id: string; label: string;
 
 export const GRAPHICS_PRESETS: Record<
   GraphicsPresetId,
-  Pick<GraphicsSettings, 'shadowsEnabled' | 'resolutionScale' | 'postProcessingEnabled' | 'effectDensity'>
+  Pick<
+    GraphicsSettings,
+    'shadowsEnabled' | 'resolutionScale' | 'postProcessingEnabled' | 'sharpenEnabled' | 'effectDensity'
+  >
 > = {
   mobile: {
     shadowsEnabled: false,
-    resolutionScale: 1.0,
+    // Mobilde 1.0x yerine dengeli 1.45x DPR + buğusuz doğrudan donanımsal çizim
+    resolutionScale: 1.45,
     postProcessingEnabled: false,
+    sharpenEnabled: false,
     effectDensity: 'low',
   },
   medium: {
     shadowsEnabled: true,
-    resolutionScale: 1.5,
+    resolutionScale: 1.65,
     postProcessingEnabled: false,
+    sharpenEnabled: true,
     effectDensity: 'medium',
   },
   high: {
     shadowsEnabled: true,
     resolutionScale: 2.0,
     postProcessingEnabled: true,
+    sharpenEnabled: true,
     effectDensity: 'high',
   },
 };
@@ -244,6 +253,7 @@ export function createDefaultSettings(isTouchDevice: boolean = false): GameSetti
       shadowsEnabled: presetValues.shadowsEnabled,
       resolutionScale: presetValues.resolutionScale,
       postProcessingEnabled: presetValues.postProcessingEnabled,
+      sharpenEnabled: presetValues.sharpenEnabled,
       effectDensity: presetValues.effectDensity,
       showFps: false,
     },
@@ -348,6 +358,7 @@ export function sanitizeSettings(
         rawGfx.postProcessingEnabled,
         base.graphics.postProcessingEnabled,
       ),
+      sharpenEnabled: sanitizeBool(rawGfx.sharpenEnabled, base.graphics.sharpenEnabled),
       effectDensity: sanitizeDensity(rawGfx.effectDensity, base.graphics.effectDensity),
       showFps: sanitizeBool(rawGfx.showFps, base.graphics.showFps),
     },
@@ -454,6 +465,7 @@ export class SettingsStore {
         shadowsEnabled: values.shadowsEnabled,
         resolutionScale: values.resolutionScale,
         postProcessingEnabled: values.postProcessingEnabled,
+        sharpenEnabled: values.sharpenEnabled,
         effectDensity: values.effectDensity,
       },
     });

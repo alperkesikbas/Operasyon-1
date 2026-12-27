@@ -595,12 +595,19 @@ export class TextureFactory {
   }
 
   private allocTex(name: string, uScale: number, vScale: number): DynamicTexture {
-    const tex = new DynamicTexture(name, { width: TEX_SIZE, height: TEX_SIZE }, this.scene, true);
+    const tex = new DynamicTexture(
+      name,
+      { width: TEX_SIZE, height: TEX_SIZE },
+      this.scene,
+      true,
+      Texture.TRILINEAR_SAMPLINGMODE,
+    );
     tex.wrapU = Texture.WRAP_ADDRESSMODE;
     tex.wrapV = Texture.WRAP_ADDRESSMODE;
     tex.uScale = uScale;
     tex.vScale = vScale;
-    tex.anisotropicFilteringLevel = 8;
+    const maxCapsAniso = this.scene.getEngine().getCaps().maxAnisotropy || 4;
+    tex.anisotropicFilteringLevel = Math.max(4, Math.min(8, maxCapsAniso));
     this.createdTextures.push(tex);
     return tex;
   }

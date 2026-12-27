@@ -328,12 +328,13 @@ export class MaterialLibrary {
     uScale: number,
     vScale: number,
   ): Texture {
-    const tex = new Texture(url, scene, false, true);
+    const tex = new Texture(url, scene, false, true, Texture.TRILINEAR_SAMPLINGMODE);
     tex.wrapU = Texture.WRAP_ADDRESSMODE;
     tex.wrapV = Texture.WRAP_ADDRESSMODE;
     tex.uScale = uScale;
     tex.vScale = vScale;
-    tex.anisotropicFilteringLevel = 8;
+    const maxCapsAniso = scene.getEngine().getCaps().maxAnisotropy || 4;
+    tex.anisotropicFilteringLevel = Math.max(4, Math.min(8, maxCapsAniso));
     this.loadedTextures.push(tex);
     return tex;
   }

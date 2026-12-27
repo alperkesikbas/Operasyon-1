@@ -85,7 +85,9 @@ export class DesertMapBuilder {
   private readonly shadowGenerator: ShadowGenerator;
   private envTexture: HDRCubeTexture | null = null;
   private pipeline: DefaultRenderingPipeline | null = null;
-  private desiredPostProcessing = true;
+  private sceneReady = false;
+  private desiredPostProcessing = false;
+  private desiredSharpen = false;
   private disposed = false;
 
   constructor(
@@ -178,12 +180,13 @@ export class DesertMapBuilder {
       if (this.disposed) {
         return;
       }
+      this.sceneReady = true;
       const shadowMap = this.shadowGenerator.getShadowMap();
       if (shadowMap) {
         shadowMap.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
         shadowMap.resetRefreshCounter();
       }
-      this.setupPostProcessing(scene);
+      this.syncPostProcessingPipeline();
     });
   }
 
@@ -203,16 +206,26 @@ export class DesertMapBuilder {
 
   /**
    * Post-processing (FXAA + Bloom) efektini sahneyi yeniden yüklemeden açıp kapatır.
+   * Kapalıyken ve keskinleştirme de kapalıyken ara RTT boru hattı kapatılarak mobilde
+   * doğrudan donanımsal keskin çizim yapılır (buğu/yumuşatma giderilir).
    */
   public setPostProcessingEnabled(enabled: boolean): void {
     if (this.disposed) {
       return;
     }
     this.desiredPostProcessing = enabled;
-    if (this.pipeline) {
-      this.pipeline.fxaaEnabled = enabled;
-      this.pipeline.bloomEnabled = enabled;
+    this.syncPostProcessingPipeline();
+  }
+
+  /**
+   * Kenar keskinleştirme (Sharpen) filtresini sahneyi yeniden yüklemeden açıp kapatır.
+   */
+  public setSharpenEnabled(enabled: boolean): void {
+    if (this.disposed) {
+      return;
     }
+    this.desiredSharpen = enabled;
+    this.syncPostProcessingPipeline();
   }
 
   public dispose(): void {
@@ -249,27 +262,50 @@ export class DesertMapBuilder {
     this.materials.dispose();
   }
 
-  private setupPostProcessing(scene: Scene): void {
-    if (this.disposed || this.pipeline || scene.cameras.length === 0) {
+  private syncPostProcessingPipeline(): void {
+    if (this.disposed || !this.sceneReady) {
       return;
     }
-    try {
-      const pipeline = new DefaultRenderingPipeline('desert-post-pipeline', true, scene, scene.cameras);
-      pipeline.samples = 1;
-      pipeline.fxaaEnabled = this.desiredPostProcessing;
-      pipeline.bloomEnabled = this.desiredPostProcessing;
-      pipeline.bloomThreshold = 0.9;
-      pipeline.bloomWeight = 0.14;
-      pipeline.bloomKernel = 40;
-      pipeline.bloomScale = 0.5;
-      pipeline.imageProcessingEnabled = true;
-      pipeline.imageProcessing.toneMappingEnabled = true;
-      pipeline.imageProcessing.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
-      pipeline.imageProcessing.contrast = 1.2;
-      pipeline.imageProcessing.exposure = 1.02;
-      this.pipeline = pipeline;
-    } catch {
-      // Desteklenmeyen ortamlarda sahne varsayılan imageProcessing ile devam eder
+    const needsPipeline = this.desiredPostProcessing || this.desiredSharpen;
+    if (!needsPipeline) {
+      if (this.pipeline) {
+        this.pipeline.dispose();
+        this.pipeline = null;
+      }
+      return;
+    }
+
+    if (!this.pipeline && this.scene.cameras.length > 0) {
+      try {
+        const pipeline = new DefaultRenderingPipeline(
+          'desert-post-pipeline',
+          true,
+          this.scene,
+          this.scene.cameras,
+        );
+        pipeline.samples = 2;
+        pipeline.bloomThreshold = 0.92;
+        pipeline.bloomWeight = 0.12;
+        pipeline.bloomKernel = 36;
+        pipeline.bloomScale = 0.5;
+        pipeline.imageProcessingEnabled = true;
+        pipeline.imageProcessing.toneMappingEnabled = true;
+        pipeline.imageProcessing.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
+        pipeline.imageProcessing.contrast = 1.2;
+        pipeline.imageProcessing.exposure = 1.02;
+        pipeline.sharpen.edgeAmount = 0.28;
+        pipeline.sharpen.colorAmount = 1.0;
+        this.pipeline = pipeline;
+      } catch {
+        // Desteklenmeyen ortamlarda sahne varsayılan imageProcessing ile devam eder
+        return;
+      }
+    }
+
+    if (this.pipeline) {
+      this.pipeline.fxaaEnabled = this.desiredPostProcessing;
+      this.pipeline.bloomEnabled = this.desiredPostProcessing;
+      this.pipeline.sharpenEnabled = this.desiredSharpen;
     }
   }
 

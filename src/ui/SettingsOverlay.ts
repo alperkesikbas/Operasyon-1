@@ -220,6 +220,7 @@ export class SettingsOverlay {
             <div class="settings-toggles-grid">
               <label class="settings-toggle"><input id="set-gfx-shadows" type="checkbox" /><span>Güneş Gölgeleri</span></label>
               <label class="settings-toggle"><input id="set-gfx-post" type="checkbox" /><span>Post-Processing (Bloom/FXAA)</span></label>
+              <label class="settings-toggle"><input id="set-gfx-sharpen" type="checkbox" /><span>Keskinleştirme (Sharpen)</span></label>
               <label class="settings-toggle"><input id="set-gfx-fps" type="checkbox" /><span>FPS Göstergesi</span></label>
             </div>
           </section>
@@ -438,6 +439,9 @@ export class SettingsOverlay {
     this.bindCheckbox('set-gfx-post', (v) =>
       this.store.update({ graphics: { postProcessingEnabled: v } }),
     );
+    this.bindCheckbox('set-gfx-sharpen', (v) =>
+      this.store.update({ graphics: { sharpenEnabled: v } }),
+    );
     this.bindCheckbox('set-gfx-fps', (v) => this.store.update({ graphics: { showFps: v } }));
 
     // Ses ayarları
@@ -538,6 +542,7 @@ export class SettingsOverlay {
     );
     this.requireInput('set-gfx-shadows').checked = s.graphics.shadowsEnabled;
     this.requireInput('set-gfx-post').checked = s.graphics.postProcessingEnabled;
+    this.requireInput('set-gfx-sharpen').checked = s.graphics.sharpenEnabled;
     this.requireInput('set-gfx-fps').checked = s.graphics.showFps;
 
     // 4) Ses

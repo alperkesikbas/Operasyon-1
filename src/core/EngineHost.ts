@@ -1,4 +1,5 @@
 import { Engine } from '@babylonjs/core/Engines/engine';
+import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Scene } from '@babylonjs/core/scene';
 import {
   DEFAULT_MAX_PIXEL_RATIO,
@@ -26,9 +27,11 @@ export class EngineHost {
   private readonly canvas: HTMLCanvasElement;
   private readonly eventBus: EventBus;
   private maxPixelRatio: number;
+  private orientationResizeTimer: number | null = null;
   private disposed = false;
 
   private readonly handleResizeBound: () => void;
+  private readonly handleOrientationChangeBound: () => void;
   private readonly handleContextLostBound: (event: Event) => void;
   private readonly handleContextRestoredBound: () => void;
 
@@ -58,7 +61,32 @@ export class EngineHost {
     this.scene = new Scene(this.engine);
     this.loop = new GameLoop();
 
+    // Tüm prosedürel ve yüklü PBR dokularda trilinear sampling + cihazın desteklediği 4-8x anizotropik filtreleme
+    const maxCapsAniso = this.engine.getCaps().maxAnisotropy || 4;
+    const targetAniso = Math.max(4, Math.min(8, maxCapsAniso));
+    this.scene.onNewTextureAddedObservable.add((baseTex) => {
+      if (baseTex instanceof Texture) {
+        baseTex.anisotropicFilteringLevel = targetAniso;
+        if (!baseTex.noMipmap) {
+          baseTex.updateSamplingMode(Texture.TRILINEAR_SAMPLINGMODE);
+        }
+      }
+    });
+
     this.handleResizeBound = () => this.resize();
+    this.handleOrientationChangeBound = () => {
+      this.resize();
+      if (this.orientationResizeTimer !== null) {
+        window.clearTimeout(this.orientationResizeTimer);
+      }
+      // Mobil tarayıcılar ekran döndürme sonrası iç genişlik/yüksekliği ~100-180ms gecikmeli günceller
+      this.orientationResizeTimer = window.setTimeout(() => {
+        this.orientationResizeTimer = null;
+        if (!this.disposed) {
+          this.resize();
+        }
+      }, 160);
+    };
     this.handleContextLostBound = (event: Event) => {
       event.preventDefault();
       this.loop.stop();
@@ -75,7 +103,7 @@ export class EngineHost {
     };
 
     window.addEventListener('resize', this.handleResizeBound);
-    window.addEventListener('orientationchange', this.handleResizeBound);
+    window.addEventListener('orientationchange', this.handleOrientationChangeBound);
     this.canvas.addEventListener('webglcontextlost', this.handleContextLostBound);
     this.canvas.addEventListener('webglcontextrestored', this.handleContextRestoredBound);
 
@@ -126,12 +154,9 @@ export class EngineHost {
     if (this.disposed || !Number.isFinite(scale)) {
       return;
     }
-    const clampedScale = Math.max(0.65, Math.min(2.0, scale));
+    const clampedScale = Math.max(0.75, Math.min(2.0, scale));
     this.maxPixelRatio = clampedScale;
-    const dpr = window.devicePixelRatio || 1;
-    // Scale 1.0 altıysa cihaz DPR'ından bağımsız doğrudan ölçek küçültülür (mobil performans)
-    const effective = clampedScale < 1 ? clampedScale : Math.min(dpr, clampedScale);
-    this.engine.setHardwareScalingLevel(1 / Math.max(0.5, effective));
+    this.applyPixelRatioLimit();
     this.engine.resize();
   }
 
@@ -140,9 +165,13 @@ export class EngineHost {
       return;
     }
     this.disposed = true;
+    if (this.orientationResizeTimer !== null) {
+      window.clearTimeout(this.orientationResizeTimer);
+      this.orientationResizeTimer = null;
+    }
 
     window.removeEventListener('resize', this.handleResizeBound);
-    window.removeEventListener('orientationchange', this.handleResizeBound);
+    window.removeEventListener('orientationchange', this.handleOrientationChangeBound);
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLostBound);
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestoredBound);
 
@@ -155,7 +184,7 @@ export class EngineHost {
   private applyPixelRatioLimit(): void {
     const dpr = window.devicePixelRatio || 1;
     if (this.maxPixelRatio < 1) {
-      this.engine.setHardwareScalingLevel(1 / Math.max(0.5, this.maxPixelRatio));
+      this.engine.setHardwareScalingLevel(1 / Math.max(0.75, this.maxPixelRatio));
       return;
     }
     const scalingLevel = computeHardwareScalingLevel(dpr, this.maxPixelRatio);

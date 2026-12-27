@@ -2,6 +2,7 @@ import { WeaponSlot } from '../data/weapons';
 import { TouchControlElements } from '../input/TouchInputProvider';
 import {
   OrientationHudLayout,
+  SafeAreaInsets,
   TOUCH_CONTROL_BASE_SIZES,
   TOUCH_CONTROL_IDS,
   TouchControlId,
@@ -19,11 +20,13 @@ export interface MobileOverlayOptions {
   container?: HTMLElement;
   onToggleAudio?: () => boolean;
   onToggleSettings?: () => void;
+  onRequestFullscreen?: () => void;
 }
 
 const SPEAKER_ON_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
 const SPEAKER_OFF_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
 const SETTINGS_GEAR_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
+const FULLSCREEN_ICON_SVG = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`;
 
 // PUBG Mobile stili keskin beyaz inline SVG dokunmatik kontrol ikonları (yazısız)
 const FIRE_BULLET_SVG = `<svg viewBox="0 0 36 36" width="32" height="32" fill="none" aria-hidden="true"><g transform="rotate(-38 18 18)"><path d="M18 5c2.7 3.2 4.1 6.7 4.1 10.6v8.2h-8.2v-8.2C13.9 11.7 15.3 8.2 18 5Z" fill="currentColor"/><rect x="13.4" y="25.2" width="9.2" height="2.6" rx="0.9" fill="currentColor"/><rect x="12.6" y="29" width="10.8" height="2.4" rx="1" fill="currentColor"/><path d="M13.9 16.4h8.2" stroke="rgba(16,20,28,0.65)" stroke-width="1.5"/></g></svg>`;
@@ -69,11 +72,14 @@ export class MobileControlsOverlay {
   private readonly reloadButtonEl: HTMLElement;
   private readonly audioToggleEl: HTMLButtonElement;
   private readonly settingsToggleEl: HTMLButtonElement;
+  private readonly fullscreenToggleEl: HTMLButtonElement;
+  private readonly safeAreaProbeEl: HTMLDivElement;
   private readonly fpsBadgeEl: HTMLDivElement;
   private readonly controlElementsMap: Record<TouchControlId, HTMLElement>;
   private readonly slotButtonMap = new Map<WeaponSlot, HTMLElement>();
   private readonly onAudioClickBound: (e: Event) => void;
   private readonly onSettingsClickBound: (e: Event) => void;
+  private readonly onFullscreenClickBound: (e: Event) => void;
   private readonly onViewportResizeBound: () => void;
 
   private hudLayoutSettings: TouchHudLayoutSettings = createDefaultTouchHudLayout();
@@ -119,9 +125,11 @@ export class MobileControlsOverlay {
       </div>
 
       <div id="top-right-controls">
+        <button id="btn-fullscreen-toggle" type="button" class="hud-icon-btn" aria-label="Tam Ekran ve Yatay Kilit" title="Tam Ekran">${FULLSCREEN_ICON_SVG}</button>
         <button id="btn-settings-toggle" type="button" class="hud-icon-btn" aria-label="Ayarlar (P)" title="Ayarlar (P)">${SETTINGS_GEAR_SVG}</button>
         <button id="btn-audio-toggle" type="button" class="hud-icon-btn" aria-label="Sesi aç veya kapat" title="Ses Aç/Kapat">${SPEAKER_ON_SVG}</button>
       </div>
+      <div id="safe-area-probe" aria-hidden="true"></div>
 
       <div id="weapon-slot-bar" aria-label="Silah slotları">
         <button id="btn-slot-1" type="button" class="slot-btn active" data-slot="1"><span class="slot-num">1</span>AK</button>
@@ -234,6 +242,8 @@ export class MobileControlsOverlay {
     this.reloadBarEl = this.requireElement('reload-bar');
     this.audioToggleEl = this.requireElement('btn-audio-toggle') as HTMLButtonElement;
     this.settingsToggleEl = this.requireElement('btn-settings-toggle') as HTMLButtonElement;
+    this.fullscreenToggleEl = this.requireElement('btn-fullscreen-toggle') as HTMLButtonElement;
+    this.safeAreaProbeEl = this.requireElement('safe-area-probe') as HTMLDivElement;
     this.fpsBadgeEl = this.requireElement('fps-badge') as HTMLDivElement;
 
     this.onAudioClickBound = (event: Event) => {
@@ -249,6 +259,11 @@ export class MobileControlsOverlay {
       event.stopPropagation();
       options.onToggleSettings?.();
     };
+    this.onFullscreenClickBound = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      options.onRequestFullscreen?.();
+    };
     this.onViewportResizeBound = () => {
       if (!this.hudEditMode) {
         this.renderActiveHudLayout();
@@ -256,6 +271,7 @@ export class MobileControlsOverlay {
     };
     this.audioToggleEl.addEventListener('pointerdown', this.onAudioClickBound);
     this.settingsToggleEl.addEventListener('pointerdown', this.onSettingsClickBound);
+    this.fullscreenToggleEl.addEventListener('pointerdown', this.onFullscreenClickBound);
     window.addEventListener('resize', this.onViewportResizeBound);
     window.addEventListener('orientationchange', this.onViewportResizeBound);
 
@@ -276,16 +292,30 @@ export class MobileControlsOverlay {
   public applyOrientationLayout(layout: Readonly<OrientationHudLayout>): void {
     const w = window.innerWidth || 1280;
     const h = window.innerHeight || 720;
+    const safeInsets = this.readSafeAreaInsets();
     for (const id of TOUCH_CONTROL_IDS) {
       const el = this.controlElementsMap[id];
       const item = layout[id];
       const baseSize = TOUCH_CONTROL_BASE_SIZES[id];
-      const { px, py } = normalizedToSafePixel(item, baseSize, w, h);
+      const { px, py } = normalizedToSafePixel(item, baseSize, w, h, safeInsets);
       el.style.left = `${px.toFixed(1)}px`;
       el.style.top = `${py.toFixed(1)}px`;
       el.style.setProperty('--hud-scale', item.scale.toFixed(3));
       el.style.setProperty('--hud-opacity', item.opacity.toFixed(3));
     }
+  }
+
+  private readSafeAreaInsets(): SafeAreaInsets {
+    if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+      return { top: 0, right: 0, bottom: 0, left: 0 };
+    }
+    const style = window.getComputedStyle(this.safeAreaProbeEl);
+    return {
+      top: Number.parseFloat(style.paddingTop) || 0,
+      right: Number.parseFloat(style.paddingRight) || 0,
+      bottom: Number.parseFloat(style.paddingBottom) || 0,
+      left: Number.parseFloat(style.paddingLeft) || 0,
+    };
   }
 
   public setHudEditMode(active: boolean): void {
@@ -473,6 +503,7 @@ export class MobileControlsOverlay {
     this.disposed = true;
     this.audioToggleEl.removeEventListener('pointerdown', this.onAudioClickBound);
     this.settingsToggleEl.removeEventListener('pointerdown', this.onSettingsClickBound);
+    this.fullscreenToggleEl.removeEventListener('pointerdown', this.onFullscreenClickBound);
     window.removeEventListener('resize', this.onViewportResizeBound);
     window.removeEventListener('orientationchange', this.onViewportResizeBound);
     this.root.remove();

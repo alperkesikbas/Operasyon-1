@@ -10,6 +10,7 @@ import { TouchInputProvider } from './input/TouchInputProvider';
 import { PlayerController } from './player/PlayerController';
 import { GameSettings, SettingsStore } from './settings/settingsStore';
 import { HudLayoutEditor } from './ui/HudLayoutEditor';
+import { LandscapeGuardOverlay, requestLandscapeFullscreen } from './ui/LandscapeGuardOverlay';
 import { MobileControlsOverlay } from './ui/MobileControlsOverlay';
 import { SettingsOverlay } from './ui/SettingsOverlay';
 import { ShootingController } from './weapons/ShootingController';
@@ -55,6 +56,7 @@ function bootstrap(): void {
   let controlsOverlay: MobileControlsOverlay | null = null;
   let settingsOverlay: SettingsOverlay | null = null;
   let hudLayoutEditor: HudLayoutEditor | null = null;
+  let landscapeGuard: LandscapeGuardOverlay | null = null;
   let unsubscribeSettings: (() => void) | null = null;
   let inputManager: InputManager | null = null;
   let gyroController: GyroController | null = null;
@@ -74,6 +76,8 @@ function bootstrap(): void {
     gyroController = null;
     hudLayoutEditor?.dispose();
     hudLayoutEditor = null;
+    landscapeGuard?.dispose();
+    landscapeGuard = null;
     settingsOverlay?.dispose();
     settingsOverlay = null;
     shooting?.dispose();
@@ -117,6 +121,9 @@ function bootstrap(): void {
       },
       onToggleSettings: () => {
         settingsOverlay?.toggle();
+      },
+      onRequestFullscreen: () => {
+        void requestLandscapeFullscreen();
       },
     });
 
@@ -162,6 +169,7 @@ function bootstrap(): void {
 
       desertMap?.setShadowsEnabled(settings.graphics.shadowsEnabled);
       desertMap?.setPostProcessingEnabled(settings.graphics.postProcessingEnabled);
+      desertMap?.setSharpenEnabled(settings.graphics.sharpenEnabled);
       if (settings.graphics.resolutionScale !== lastAppliedResolutionScale) {
         lastAppliedResolutionScale = settings.graphics.resolutionScale;
         host?.setResolutionScale(settings.graphics.resolutionScale);
@@ -174,11 +182,27 @@ function bootstrap(): void {
     unsubscribeSettings = settingsStore.subscribe(applyAllSettings);
 
     const syncGameplayPaused = (): void => {
-      const paused = Boolean(settingsOverlay?.isOpen() || hudLayoutEditor?.isActive());
+      const paused = Boolean(
+        settingsOverlay?.isOpen() ||
+          hudLayoutEditor?.isActive() ||
+          landscapeGuard?.isBlocking(),
+      );
       keyboardMouse.setPaused(paused);
       touchProvider.setPaused(paused);
       gyroController?.setPaused(paused);
     };
+
+    landscapeGuard = new LandscapeGuardOverlay({
+      isTouchDevice,
+      container: document.body,
+      onBlockingChange: () => {
+        syncGameplayPaused();
+      },
+      onLandscapeReady: () => {
+        host?.resize();
+      },
+    });
+    syncGameplayPaused();
 
     hudLayoutEditor = new HudLayoutEditor({
       store: settingsStore,
@@ -218,7 +242,11 @@ function bootstrap(): void {
 
     unsubscribeLoop = host.loop.subscribe((deltaSeconds) => {
       controlsOverlay?.updateFps(deltaSeconds);
-      if (settingsOverlay?.isOpen() || hudLayoutEditor?.isActive()) {
+      if (
+        settingsOverlay?.isOpen() ||
+        hudLayoutEditor?.isActive() ||
+        landscapeGuard?.isBlocking()
+      ) {
         inputManager?.endFrame();
         return;
       }
