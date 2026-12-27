@@ -1,8 +1,10 @@
+import { GYRO_STATUS_LABELS, GyroStatus } from '../input/GyroController';
 import {
   CROSSHAIR_COLOR_PRESETS,
   EffectDensityId,
   GameSettings,
   GraphicsPresetId,
+  GyroMode,
   SETTINGS_LIMITS,
   SettingsStore,
 } from '../settings/settingsStore';
@@ -13,6 +15,7 @@ export interface SettingsOverlayOptions {
   onOpenChange?: (open: boolean) => void;
   onResume?: () => void;
   onOpenHudEditor?: () => void;
+  onRequestGyroPermission?: () => Promise<GyroStatus> | GyroStatus;
 }
 
 type SettingsTabId = 'crosshair' | 'controls' | 'graphics' | 'audio';
@@ -31,8 +34,10 @@ export class SettingsOverlay {
   private readonly onOpenChange?: (open: boolean) => void;
   private readonly onResume?: () => void;
   private readonly onOpenHudEditor?: () => void;
+  private readonly onRequestGyroPermission?: () => Promise<GyroStatus> | GyroStatus;
   private readonly backdrop: HTMLDivElement;
   private readonly previewCrosshairEl: HTMLElement;
+  private readonly gyroStatusBadgeEl: HTMLElement;
   private readonly unsubscribeStore: () => void;
   private readonly onKeyDownBound: (event: KeyboardEvent) => void;
 
@@ -45,6 +50,7 @@ export class SettingsOverlay {
     this.onOpenChange = options.onOpenChange;
     this.onResume = options.onResume;
     this.onOpenHudEditor = options.onOpenHudEditor;
+    this.onRequestGyroPermission = options.onRequestGyroPermission;
 
     const container = options.container ?? document.body;
     const L = SETTINGS_LIMITS;
@@ -149,6 +155,41 @@ export class SettingsOverlay {
               ${HUD_LAYOUT_SVG}
               <span>Buton Düzenini Özelleştir</span>
             </button>
+
+            <div class="settings-subsection">
+              <div class="settings-subhead">
+                <span>JİROSKOP (MOBİL NİŞAN)</span>
+                <span id="gyro-status-badge" class="gyro-status-badge status-off">Kapalı</span>
+              </div>
+
+              <div class="settings-row">
+                <div class="settings-label"><span>Jiroskop Modu</span></div>
+                <div class="settings-seg-group">
+                  <button type="button" class="seg-btn" data-gyro-mode="off">Kapalı</button>
+                  <button type="button" class="seg-btn" data-gyro-mode="always">Her Zaman</button>
+                  <button type="button" class="seg-btn" data-gyro-mode="scope_only">Sadece Dürbün</button>
+                </div>
+              </div>
+
+              <div class="settings-row">
+                <div class="settings-label"><span>Jiroskop Hassasiyeti</span><strong id="val-gyro-sens">1.00x</strong></div>
+                <input id="set-gyro-sens" type="range" min="${L.gyro.sensitivity.min}" max="${L.gyro.sensitivity.max}" step="${L.gyro.sensitivity.step}" />
+              </div>
+
+              <div class="settings-row">
+                <div class="settings-label"><span>Dürbün (ADS) Jiroskop Çarpanı</span><strong id="val-gyro-ads">0.65x</strong></div>
+                <input id="set-gyro-ads" type="range" min="${L.gyro.adsMultiplier.min}" max="${L.gyro.adsMultiplier.max}" step="${L.gyro.adsMultiplier.step}" />
+              </div>
+
+              <div class="settings-toggles-inline">
+                <label class="settings-toggle"><input id="set-gyro-invx" type="checkbox" /><span>X Ters</span></label>
+                <label class="settings-toggle"><input id="set-gyro-invy" type="checkbox" /><span>Y Ters</span></label>
+              </div>
+
+              <button id="settings-btn-gyro-activate" type="button" class="settings-action-card">
+                <span>Jiroskopu Aktifleştir / İzin Ver</span>
+              </button>
+            </div>
           </section>
 
           <!-- GRAFİK -->
@@ -215,6 +256,7 @@ export class SettingsOverlay {
 
     container.appendChild(this.backdrop);
     this.previewCrosshairEl = this.requireElement('settings-ch-preview');
+    this.gyroStatusBadgeEl = this.requireElement('gyro-status-badge');
 
     this.bindEvents();
     this.syncFromSettings(this.store.get());
@@ -260,6 +302,11 @@ export class SettingsOverlay {
 
   public toggle(): void {
     this.setOpen(!this.open);
+  }
+
+  public setGyroStatus(status: GyroStatus): void {
+    this.gyroStatusBadgeEl.textContent = GYRO_STATUS_LABELS[status];
+    this.gyroStatusBadgeEl.className = `gyro-status-badge status-${status}`;
   }
 
   public dispose(): void {
@@ -340,6 +387,32 @@ export class SettingsOverlay {
     this.bindRange('set-ctrl-touch', (v) => this.store.update({ controls: { touchSensitivity: v } }));
     this.bindRange('set-ctrl-fov', (v) => this.store.update({ controls: { fovDegrees: v } }));
     this.bindCheckbox('set-ctrl-inverty', (v) => this.store.update({ controls: { invertY: v } }));
+
+    // Jiroskop ayarları
+    this.backdrop.querySelectorAll<HTMLButtonElement>('[data-gyro-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.gyroMode as GyroMode | undefined;
+        if (mode) {
+          this.store.update({ gyro: { mode } });
+        }
+      });
+    });
+    this.bindRange('set-gyro-sens', (v) => this.store.update({ gyro: { sensitivity: v } }));
+    this.bindRange('set-gyro-ads', (v) => this.store.update({ gyro: { adsMultiplier: v } }));
+    this.bindCheckbox('set-gyro-invx', (v) => this.store.update({ gyro: { invertX: v } }));
+    this.bindCheckbox('set-gyro-invy', (v) => this.store.update({ gyro: { invertY: v } }));
+
+    this.requireElement('settings-btn-gyro-activate').addEventListener('click', () => {
+      if (this.store.get().gyro.mode === 'off') {
+        this.store.update({ gyro: { mode: 'always' } });
+      }
+      const res = this.onRequestGyroPermission?.();
+      if (res && typeof (res as Promise<GyroStatus>).then === 'function') {
+        (res as Promise<GyroStatus>).then((status) => this.setGyroStatus(status)).catch(() => {});
+      } else if (typeof res === 'string') {
+        this.setGyroStatus(res);
+      }
+    });
 
     // Grafik ön ayarları ve tekil ayarlar
     this.backdrop.querySelectorAll<HTMLButtonElement>('[data-gfx-preset]').forEach((btn) => {
@@ -430,6 +503,25 @@ export class SettingsOverlay {
     );
     this.setRangeValue('set-ctrl-fov', 'val-ctrl-fov', s.controls.fovDegrees, `${s.controls.fovDegrees}°`);
     this.requireInput('set-ctrl-inverty').checked = s.controls.invertY;
+
+    // 2b) Jiroskop
+    this.backdrop.querySelectorAll<HTMLElement>('[data-gyro-mode]').forEach((el) => {
+      el.classList.toggle('active', el.dataset.gyroMode === s.gyro.mode);
+    });
+    this.setRangeValue(
+      'set-gyro-sens',
+      'val-gyro-sens',
+      s.gyro.sensitivity,
+      `${s.gyro.sensitivity.toFixed(2)}x`,
+    );
+    this.setRangeValue(
+      'set-gyro-ads',
+      'val-gyro-ads',
+      s.gyro.adsMultiplier,
+      `${s.gyro.adsMultiplier.toFixed(2)}x`,
+    );
+    this.requireInput('set-gyro-invx').checked = s.gyro.invertX;
+    this.requireInput('set-gyro-invy').checked = s.gyro.invertY;
 
     // 3) Grafik
     this.backdrop.querySelectorAll<HTMLElement>('[data-gfx-preset]').forEach((el) => {

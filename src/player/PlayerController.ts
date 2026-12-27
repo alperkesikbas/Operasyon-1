@@ -322,6 +322,25 @@ export class PlayerController {
     return this.camera.rotation.y;
   }
 
+  /**
+   * Jiroskop gibi ikincil bakış kaynaklarının radyan deltasını mevcut pitch limitleriyle
+   * dokunmatik/fare hareketinin üzerine ekler.
+   */
+  public applyExternalLookDeltaRadians(yawRad: number, pitchRad: number): void {
+    if (this.disposed) {
+      return;
+    }
+    if (Number.isFinite(yawRad) && yawRad !== 0) {
+      this.camera.rotation.y += yawRad;
+    }
+    if (Number.isFinite(pitchRad) && pitchRad !== 0) {
+      this.camera.rotation.x = clampPitch(
+        this.camera.rotation.x + pitchRad,
+        this.config.maxPitchRadians,
+      );
+    }
+  }
+
   public applyRecoilKick(pitchUpRadians: number, yawRadians: number): void {
     if (this.disposed) {
       return;

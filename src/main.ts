@@ -3,6 +3,7 @@ import { TargetDummyManager } from './combat/TargetDummyManager';
 import { EngineHost } from './core/EngineHost';
 import { ErrorDisplay } from './core/ErrorDisplay';
 import { EventBus } from './core/EventBus';
+import { GyroController } from './input/GyroController';
 import { InputManager } from './input/InputManager';
 import { KeyboardMouseProvider } from './input/KeyboardMouseProvider';
 import { TouchInputProvider } from './input/TouchInputProvider';
@@ -56,6 +57,8 @@ function bootstrap(): void {
   let hudLayoutEditor: HudLayoutEditor | null = null;
   let unsubscribeSettings: (() => void) | null = null;
   let inputManager: InputManager | null = null;
+  let gyroController: GyroController | null = null;
+  let unsubscribeGyroStatus: (() => void) | null = null;
   let player: PlayerController | null = null;
   let shooting: ShootingController | null = null;
   let unsubscribeLoop: (() => void) | null = null;
@@ -65,6 +68,10 @@ function bootstrap(): void {
     unsubscribeLoop = null;
     unsubscribeSettings?.();
     unsubscribeSettings = null;
+    unsubscribeGyroStatus?.();
+    unsubscribeGyroStatus = null;
+    gyroController?.dispose();
+    gyroController = null;
     hudLayoutEditor?.dispose();
     hudLayoutEditor = null;
     settingsOverlay?.dispose();
@@ -121,6 +128,10 @@ function bootstrap(): void {
     });
     const touchProvider = new TouchInputProvider(controlsOverlay.elements);
     inputManager = new InputManager([keyboardMouse, touchProvider]);
+    gyroController = new GyroController({
+      isTouchDevice,
+      initialSettings: settingsStore.get().gyro,
+    });
 
     player = new PlayerController({
       scene: host.scene,
@@ -145,6 +156,7 @@ function bootstrap(): void {
       controlsOverlay?.setAudioMuted(settings.audio.muted);
 
       player?.applyControlSettings(settings.controls);
+      gyroController?.applySettings(settings.gyro);
       shooting?.setScopeSensitivityMultiplier(settings.controls.scopeSensitivityMultiplier);
       shooting?.setEffectDensity(settings.graphics.effectDensity);
 
@@ -165,6 +177,7 @@ function bootstrap(): void {
       const paused = Boolean(settingsOverlay?.isOpen() || hudLayoutEditor?.isActive());
       keyboardMouse.setPaused(paused);
       touchProvider.setPaused(paused);
+      gyroController?.setPaused(paused);
     };
 
     hudLayoutEditor = new HudLayoutEditor({
@@ -194,6 +207,13 @@ function bootstrap(): void {
       onOpenHudEditor: () => {
         hudLayoutEditor?.open();
       },
+      onRequestGyroPermission: () => {
+        return gyroController ? gyroController.requestPermissionAndActivate() : 'unsupported';
+      },
+    });
+    settingsOverlay.setGyroStatus(gyroController.getStatus());
+    unsubscribeGyroStatus = gyroController.subscribeStatus((status) => {
+      settingsOverlay?.setGyroStatus(status);
     });
 
     unsubscribeLoop = host.loop.subscribe((deltaSeconds) => {
@@ -203,6 +223,13 @@ function bootstrap(): void {
         return;
       }
       player?.update(deltaSeconds);
+      if (gyroController && shooting) {
+        const isScoped = shooting.weaponSystem.getScopeLevel() > 0;
+        const gyroDelta = gyroController.consumeLookDelta(isScoped);
+        if (gyroDelta.yawRad !== 0 || gyroDelta.pitchRad !== 0) {
+          player?.applyExternalLookDeltaRadians(gyroDelta.yawRad, gyroDelta.pitchRad);
+        }
+      }
       shooting?.update(deltaSeconds);
       inputManager?.endFrame();
     });

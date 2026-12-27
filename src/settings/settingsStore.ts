@@ -10,6 +10,15 @@ import {
 
 export type GraphicsPresetId = 'mobile' | 'medium' | 'high';
 export type EffectDensityId = 'low' | 'medium' | 'high';
+export type GyroMode = 'off' | 'always' | 'scope_only';
+
+export interface GyroSettings {
+  mode: GyroMode;
+  sensitivity: number;
+  adsMultiplier: number;
+  invertX: boolean;
+  invertY: boolean;
+}
 
 export interface CrosshairSettings {
   /** Geçerli #RRGGBB renk kodu */
@@ -68,6 +77,7 @@ export interface GameSettings {
   version: number;
   crosshair: CrosshairSettings;
   controls: ControlSettings;
+  gyro: GyroSettings;
   graphics: GraphicsSettings;
   audio: AudioSettings;
   hudLayout: TouchHudLayoutSettings;
@@ -76,6 +86,7 @@ export interface GameSettings {
 export interface GameSettingsPatch {
   crosshair?: Partial<CrosshairSettings>;
   controls?: Partial<ControlSettings>;
+  gyro?: Partial<GyroSettings>;
   graphics?: Partial<GraphicsSettings>;
   audio?: Partial<AudioSettings>;
   hudLayout?: Partial<TouchHudLayoutSettings>;
@@ -107,6 +118,10 @@ export const SETTINGS_LIMITS = {
     scopeSensitivityMultiplier: { min: 0.3, max: 2.0, step: 0.05 } as NumericRange,
     touchSensitivity: { min: 0.3, max: 3.0, step: 0.05 } as NumericRange,
     fovDegrees: { min: 50, max: 82, step: 1 } as NumericRange,
+  },
+  gyro: {
+    sensitivity: { min: 0.2, max: 3.0, step: 0.05 } as NumericRange,
+    adsMultiplier: { min: 0.2, max: 2.0, step: 0.05 } as NumericRange,
   },
   graphics: {
     resolutionScale: { min: 0.65, max: 2.0, step: 0.05 } as NumericRange,
@@ -153,6 +168,7 @@ export const GRAPHICS_PRESETS: Record<
 
 const VALID_PRESETS = new Set<GraphicsPresetId>(['mobile', 'medium', 'high']);
 const VALID_DENSITIES = new Set<EffectDensityId>(['low', 'medium', 'high']);
+const VALID_GYRO_MODES = new Set<GyroMode>(['off', 'always', 'scope_only']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -188,6 +204,12 @@ function sanitizeDensity(value: unknown, fallback: EffectDensityId): EffectDensi
     : fallback;
 }
 
+function sanitizeGyroMode(value: unknown, fallback: GyroMode): GyroMode {
+  return typeof value === 'string' && VALID_GYRO_MODES.has(value as GyroMode)
+    ? (value as GyroMode)
+    : fallback;
+}
+
 export function createDefaultSettings(isTouchDevice: boolean = false): GameSettings {
   const defaultPreset: GraphicsPresetId = isTouchDevice ? 'mobile' : 'high';
   const presetValues = GRAPHICS_PRESETS[defaultPreset];
@@ -209,6 +231,13 @@ export function createDefaultSettings(isTouchDevice: boolean = false): GameSetti
       touchSensitivity: 1.0,
       invertY: false,
       fovDegrees: 60,
+    },
+    gyro: {
+      mode: 'off',
+      sensitivity: 1.0,
+      adsMultiplier: 0.65,
+      invertX: false,
+      invertY: false,
     },
     graphics: {
       preset: defaultPreset,
@@ -233,6 +262,7 @@ function cloneSettings(settings: GameSettings): GameSettings {
     version: settings.version,
     crosshair: { ...settings.crosshair },
     controls: { ...settings.controls },
+    gyro: { ...settings.gyro },
     graphics: { ...settings.graphics },
     audio: { ...settings.audio },
     hudLayout: cloneTouchHudLayout(settings.hudLayout),
@@ -253,6 +283,7 @@ export function sanitizeSettings(
 
   const rawCh = isRecord(raw.crosshair) ? raw.crosshair : {};
   const rawCtrl = isRecord(raw.controls) ? raw.controls : {};
+  const rawGyro = isRecord(raw.gyro) ? raw.gyro : {};
   const rawGfx = isRecord(raw.graphics) ? raw.graphics : {};
   const rawAudio = isRecord(raw.audio) ? raw.audio : {};
 
@@ -289,6 +320,21 @@ export function sanitizeSettings(
       fovDegrees: Math.round(
         clampNumber(rawCtrl.fovDegrees, SETTINGS_LIMITS.controls.fovDegrees, base.controls.fovDegrees),
       ),
+    },
+    gyro: {
+      mode: sanitizeGyroMode(rawGyro.mode, base.gyro.mode),
+      sensitivity: clampNumber(
+        rawGyro.sensitivity,
+        SETTINGS_LIMITS.gyro.sensitivity,
+        base.gyro.sensitivity,
+      ),
+      adsMultiplier: clampNumber(
+        rawGyro.adsMultiplier,
+        SETTINGS_LIMITS.gyro.adsMultiplier,
+        base.gyro.adsMultiplier,
+      ),
+      invertX: sanitizeBool(rawGyro.invertX, base.gyro.invertX),
+      invertY: sanitizeBool(rawGyro.invertY, base.gyro.invertY),
     },
     graphics: {
       preset: sanitizePreset(rawGfx.preset, base.graphics.preset),
@@ -372,6 +418,7 @@ export class SettingsStore {
       version: SETTINGS_SCHEMA_VERSION,
       crosshair: { ...this.state.crosshair, ...(patch.crosshair ?? {}) },
       controls: { ...this.state.controls, ...(patch.controls ?? {}) },
+      gyro: { ...this.state.gyro, ...(patch.gyro ?? {}) },
       graphics: { ...this.state.graphics, ...(patch.graphics ?? {}) },
       audio: { ...this.state.audio, ...(patch.audio ?? {}) },
       hudLayout: {
