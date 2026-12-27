@@ -4,8 +4,9 @@ import { InputState } from '../input/InputTypes';
 export type MovementPosture = 'standing' | 'crouching';
 
 /**
- * Oyuncu hareket kurallarının Babylon.js'ten bağımsız saf mantık hesapları.
- * Birim testlerle (Vitest) doğrudan doğrulanabilir.
+ * CS2 hareket kurallarının Babylon.js'ten bağımsız saf mantık hesapları.
+ * Hızlı koşu (sprint) yoktur: normal hareket silah ağırlığına göre ölçeklenir,
+ * Shift (walkSlow) sessiz yürüyüş, Ctrl/C (crouch) çömelme hızı uygular.
  */
 export function resolveMoveSpeed(
   input: Pick<InputState, 'sprint' | 'walkSlow' | 'crouch'>,
@@ -18,8 +19,6 @@ export function resolveMoveSpeed(
     baseSpeed = config.crouchSpeed;
   } else if (input.walkSlow) {
     baseSpeed = config.slowWalkSpeed;
-  } else if (input.sprint) {
-    baseSpeed = config.sprintSpeed;
   }
   return baseSpeed * safeMult;
 }

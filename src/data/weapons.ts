@@ -172,10 +172,10 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     shotSpreadIncrement: 0.02,
     maxSpread: 0.18,
     recoilRecoveryRate: 4.5,
-    recoilPattern: [{ yaw: 0.0, pitch: 0.042 }],
+    recoilPattern: [{ yaw: 0.0, pitch: 0.052 }],
     scope: {
       fovLevels: [0.42, 0.19], // 1. kademe (~2.5x) ve 2. kademe (~5.5x) zoom
-      scopedSpread: 0.0004, // Dürbün açık ve sabit dururken nokta atışı
+      scopedSpread: 0.00018, // Dürbün açık ve sabit dururken lazer hassasiyetinde nokta atışı
       scopedMoveSpeedMultiplier: 0.58, // Dürbün açıkken ekstra yavaş hareket
       lookSensitivityMultipliers: [0.55, 0.28],
       unscopeAfterShot: true,
@@ -185,7 +185,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
   knife_tactical: {
     id: 'knife_tactical',
     slot: 4,
-    name: 'Taktik Bıçak',
+    name: 'Kelebek Bıçak | Tiger Tooth',
     shortLabel: 'BIÇAK',
     fireMode: 'melee',
     infiniteAmmo: true,

@@ -7,14 +7,15 @@ import {
 } from '../../src/player/PlayerState';
 
 describe('PlayerState', () => {
-  it('duruma göre doğru hareket hızını seçer (çömelme > yavaş > koşma > yürüme)', () => {
+  it('CS2 hareket kurallarını uygular (hızlı koşu yok; çömelme < sessiz yürüme < normal hareket)', () => {
     expect(
       resolveMoveSpeed({ sprint: false, walkSlow: false, crouch: false }, DEFAULT_PLAYER_CONFIG),
     ).toBe(DEFAULT_PLAYER_CONFIG.walkSpeed);
 
+    // CS2 mantığı: sprint bayrağı hızı walkSpeed üstüne çıkarmaz
     expect(
       resolveMoveSpeed({ sprint: true, walkSlow: false, crouch: false }, DEFAULT_PLAYER_CONFIG),
-    ).toBe(DEFAULT_PLAYER_CONFIG.sprintSpeed);
+    ).toBe(DEFAULT_PLAYER_CONFIG.walkSpeed);
 
     expect(
       resolveMoveSpeed({ sprint: true, walkSlow: true, crouch: false }, DEFAULT_PLAYER_CONFIG),
@@ -23,6 +24,9 @@ describe('PlayerState', () => {
     expect(
       resolveMoveSpeed({ sprint: true, walkSlow: false, crouch: true }, DEFAULT_PLAYER_CONFIG),
     ).toBe(DEFAULT_PLAYER_CONFIG.crouchSpeed);
+
+    expect(DEFAULT_PLAYER_CONFIG.crouchSpeed).toBeLessThan(DEFAULT_PLAYER_CONFIG.slowWalkSpeed);
+    expect(DEFAULT_PLAYER_CONFIG.slowWalkSpeed).toBeLessThan(DEFAULT_PLAYER_CONFIG.walkSpeed);
 
     expect(
       resolveMoveSpeed({ sprint: false, walkSlow: false, crouch: false }, DEFAULT_PLAYER_CONFIG, 1.12),

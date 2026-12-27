@@ -171,6 +171,9 @@ describe('WeaponSystem — AWP-M, Çift Kademeli Dürbün, Bıçak ve Silaha Gö
     const shot = ws.update(0.016, true, false, STANDING_STILL);
     expect(shot).not.toBeNull();
     expect(shot?.wasScoped).toBe(true);
+    // AWP dürbünlü ilk atışta sıfır sprey/aimOffset sapmasıyla tam nişangâh merkezine gider (kafa üstünden aşmaz)
+    expect(shot?.aimOffset).toEqual({ yaw: 0, pitch: 0 });
+    expect(shot?.spreadRadians).toBeLessThan(0.0005);
     expect(ws.getScopeLevel()).toBe(0);
     // Kurma gecikmesi sürerken tekrar dürbün açılmaz
     expect(ws.toggleScope()).toBeNull();

@@ -24,10 +24,11 @@ export const DEFAULT_PLAYER_CONFIG: PlayerConfig = {
   // Mid avlusunun güneyinde, önünde engel bulunmayan açık başlangıç noktası
   spawnPosition: { x: 0, y: 1.75, z: -10.5 },
   spawnTarget: { x: 0, y: 1.65, z: 10 },
-  walkSpeed: 5.4,
-  sprintSpeed: 7.8,
-  slowWalkSpeed: 2.7,
-  crouchSpeed: 2.8,
+  // CS2 hareket mantığı: hızlı koşu (sprint) yok; normal hareket silah ağırlığına göre ölçeklenir
+  walkSpeed: 5.6,
+  sprintSpeed: 5.6,
+  slowWalkSpeed: 2.75,
+  crouchSpeed: 2.05,
   standingEyeHeight: 1.7,
   crouchEyeHeight: 1.12,
   crouchTransitionSpeed: 10,

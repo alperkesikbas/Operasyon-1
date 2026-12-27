@@ -13,10 +13,12 @@ import { RECOIL_CONFIG } from './RecoilConfig';
 export { RECOIL_CONFIG } from './RecoilConfig';
 
 export interface MovementAccuracyContext {
-  /** Yatay hareket hızı oranı (0 = duruyor, 1 = koşuyor) */
+  /** Yatay hareket hızı oranı (0 = duruyor, 1 = normal koşu) */
   moveRatio: number;
   crouching: boolean;
   grounded: boolean;
+  /** CS2 Shift ile sessiz yürüyüş aktif mi */
+  walkingSlow?: boolean;
 }
 
 export interface WeaponRuntimeState {
@@ -101,7 +103,9 @@ export function computeDynamicSpread(
     : rawBase;
 
   const clampedMove = Math.max(0, Math.min(1, movement.moveRatio));
-  const movePenalty = clampedMove * weapon.moveSpreadPenalty * stance.movePenaltyScale;
+  const crouchMoveFactor = movement.crouching ? 0.25 : movement.walkingSlow ? 0.72 : 1.0;
+  const movePenalty =
+    clampedMove * weapon.moveSpreadPenalty * stance.movePenaltyScale * crouchMoveFactor;
   const airPenalty = movement.grounded ? 0 : weapon.airSpreadPenalty * stance.airPenaltyScale;
 
   const shots = Math.max(0, consecutiveShots);
@@ -375,10 +379,11 @@ export class WeaponSystem {
           Math.min(dev.maxAccumulatedYaw, this.accumulatedAimYaw + recoil.yaw * dev.aimYawWeight),
         );
 
-        // İlk atışta birikmiş sapma sıfırdan başlar, ikinci mermi çok küçük yükselir
+        // İlk atış (sprayIndex === 0) ve dürbünlü atışlar tam nişangâh merkezine gider (CS2 kuralı);
+        // geri tepme mermi namludan çıktıktan sonra kameraya ve sonraki sprey mermilerine yansır.
         const shotAimOffset: RecoilStep =
-          sprayIndex === 0
-            ? { yaw: recoil.yaw * 0.12, pitch: recoil.pitch * 0.15 }
+          sprayIndex === 0 || wasScoped
+            ? { yaw: 0, pitch: 0 }
             : {
                 yaw: nextAimYaw * 0.65 + recoil.yaw * dev.stepYawWeight,
                 pitch: nextAimPitch * 0.65 + recoil.pitch * dev.stepPitchWeight,

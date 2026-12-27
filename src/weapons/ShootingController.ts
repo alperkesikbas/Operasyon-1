@@ -47,10 +47,14 @@ export class ShootingController {
   private readonly rightAxis = new Vector3();
   private readonly upAxis = new Vector3();
   private readonly spreadDir = new Vector3();
+  private readonly tracerStart = new Vector3();
+  private readonly tracerEnd = new Vector3();
+  private readonly shellOrigin = new Vector3();
   private readonly reusableRay = new Ray(Vector3.Zero(), Vector3.Forward(), 100);
   private readonly fallbackNormal = new Vector3(0, 1, 0);
 
   private footstepTimer = 0.25;
+  private pendingAwpShellDelay = -1;
   private disposed = false;
 
   constructor(options: ShootingControllerOptions) {
@@ -114,8 +118,36 @@ export class ShootingController {
     // 4. Silaha ve dürbün durumuna göre oyuncu hızı, FOV ve bakış hassasiyeti
     this.syncPlayerWeaponModifiers();
 
-    // 5. Kumda ayak sesi (çömelince sessiz)
+    // 5. Kumda ayak sesi (çömelince veya Shift ile sessiz yürürken sessiz — CS2 kuralı)
     this.updateFootsteps(deltaSeconds, movement);
+
+    // 5b. AWP sürgü çekme anında gecikmeli büyük pirinç kovan çıkışı
+    if (this.pendingAwpShellDelay > 0) {
+      this.pendingAwpShellDelay -= deltaSeconds;
+      if (this.pendingAwpShellDelay <= 0) {
+        this.pendingAwpShellDelay = -1;
+        const cam = this.player.camera;
+        cam.getViewMatrix(true);
+        cam.computeWorldMatrix();
+        cam.getDirectionToRef(Vector3.Forward(), this.rayDirection);
+        cam.getDirectionToRef(Vector3.Right(), this.rightAxis);
+        cam.getDirectionToRef(Vector3.Up(), this.upAxis);
+        this.shellOrigin
+          .copyFrom(cam.position)
+          .addInPlaceFromFloats(
+            this.rightAxis.x * 0.22 - this.upAxis.x * 0.1 + this.rayDirection.x * 0.42,
+            this.rightAxis.y * 0.22 - this.upAxis.y * 0.1 + this.rayDirection.y * 0.42,
+            this.rightAxis.z * 0.22 - this.upAxis.z * 0.1 + this.rayDirection.z * 0.42,
+          );
+        this.impacts.spawnShellCasing(
+          this.shellOrigin,
+          this.rightAxis,
+          this.upAxis,
+          this.rayDirection,
+          1.35,
+        );
+      }
+    }
 
     const engine = this.scene.getEngine();
     const renderHeight = Math.max(1, engine.getRenderHeight());
@@ -129,6 +161,9 @@ export class ShootingController {
       reloadProgress: snapshot.reloadProgress,
       isScoped: snapshot.scopeLevel > 0,
       viewportAspect,
+      strafeX: movement.strafeX,
+      lookDeltaX: movement.lookDeltaX,
+      lookDeltaY: movement.lookDeltaY,
     });
 
     const pos = this.player.getPositionSnapshot();
@@ -159,9 +194,9 @@ export class ShootingController {
 
   private updateFootsteps(
     deltaSeconds: number,
-    movement: { moveRatio: number; crouching: boolean; grounded: boolean },
+    movement: { moveRatio: number; crouching: boolean; grounded: boolean; walkingSlow: boolean },
   ): void {
-    if (!movement.grounded || movement.crouching || movement.moveRatio < 0.14) {
+    if (!movement.grounded || movement.crouching || movement.walkingSlow || movement.moveRatio < 0.14) {
       this.footstepTimer = Math.min(this.footstepTimer, 0.18);
       return;
     }
@@ -177,8 +212,11 @@ export class ShootingController {
     this.audio.playWeaponFire(shot.weapon.id);
     this.view.triggerFireVisual(shot.recoil.yaw, shot.sprayIndex);
 
+    // Kamera dönüş/konum matrisini bu kare için tazele: dürbünlü AWP dahil ışın tam merkez piksele hizalanır
     const camera = this.player.camera;
-    this.rayOrigin.copyFrom(camera.globalPosition);
+    camera.getViewMatrix(true);
+    camera.computeWorldMatrix();
+    this.rayOrigin.copyFrom(camera.position);
     camera.getDirectionToRef(Vector3.Forward(), this.rayDirection);
     camera.getDirectionToRef(Vector3.Right(), this.rightAxis);
     camera.getDirectionToRef(Vector3.Up(), this.upAxis);
@@ -203,6 +241,56 @@ export class ShootingController {
     const pick = this.scene.pickWithRay(this.reusableRay, (mesh: AbstractMesh) => {
       return mesh.isPickable && mesh.isVisible && mesh.isEnabled();
     });
+
+    // Ateşli silahlarda CS2 süpersonik mermi izi (tracer) + boş pirinç kovan çıkışı
+    if (shot.weapon.fireMode !== 'melee') {
+      const startOffR = shot.wasScoped ? 0.0 : 0.14;
+      const startOffU = shot.wasScoped ? -0.05 : -0.1;
+      this.tracerStart
+        .copyFrom(this.rayOrigin)
+        .addInPlaceFromFloats(
+          this.rightAxis.x * startOffR + this.upAxis.x * startOffU + this.rayDirection.x * 0.72,
+          this.rightAxis.y * startOffR + this.upAxis.y * startOffU + this.rayDirection.y * 0.72,
+          this.rightAxis.z * startOffR + this.upAxis.z * startOffU + this.rayDirection.z * 0.72,
+        );
+      if (pick && pick.hit && pick.pickedPoint) {
+        this.tracerEnd.copyFrom(pick.pickedPoint);
+      } else {
+        this.tracerEnd
+          .copyFrom(this.rayOrigin)
+          .addInPlaceFromFloats(
+            this.spreadDir.x * 75,
+            this.spreadDir.y * 75,
+            this.spreadDir.z * 75,
+          );
+      }
+      this.impacts.spawnTracer(
+        this.tracerStart,
+        this.tracerEnd,
+        shot.weapon.id === 'sniper_awp',
+      );
+
+      if (shot.weapon.id === 'sniper_awp') {
+        // AWP kovanı sürgü geri çekilirken fırlar
+        this.pendingAwpShellDelay = RECOIL_CONFIG.awpBoltCycle.delaySeconds + 0.24;
+      } else {
+        const shellScale = shot.weapon.id === 'pistol_9mm' ? 0.78 : 1.0;
+        this.shellOrigin
+          .copyFrom(this.rayOrigin)
+          .addInPlaceFromFloats(
+            this.rightAxis.x * 0.21 - this.upAxis.x * 0.1 + this.rayDirection.x * 0.44,
+            this.rightAxis.y * 0.21 - this.upAxis.y * 0.1 + this.rayDirection.y * 0.44,
+            this.rightAxis.z * 0.21 - this.upAxis.z * 0.1 + this.rayDirection.z * 0.44,
+          );
+        this.impacts.spawnShellCasing(
+          this.shellOrigin,
+          this.rightAxis,
+          this.upAxis,
+          this.rayDirection,
+          shellScale,
+        );
+      }
+    }
 
     // Kalıcı kamera yükselmesi + kısa aim-punch + mikro FOV tepkisi (bıçak savurmada sıfır)
     const punch = RECOIL_CONFIG.cameraPunch[shot.weapon.id];

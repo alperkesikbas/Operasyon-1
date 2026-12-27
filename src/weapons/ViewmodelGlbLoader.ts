@@ -88,6 +88,7 @@ export async function tryLoadOptionalGlb(
       mesh.isPickable = false;
       mesh.checkCollisions = false;
       mesh.receiveShadows = false;
+      mesh.renderingGroupId = 1;
 
       // HDRI yansımalarının ithal edilen PBR metallerde doğru görünmesi için dengeli ortam yoğunluğu
       if (mesh.material instanceof PBRMaterial) {

@@ -40,6 +40,10 @@ export class PlayerController {
   private airborneFrames = 0;
   private lastMoveRatio = 0;
   private lastCrouching = false;
+  private lastWalkingSlow = false;
+  private lastStrafeX = 0;
+  private lastLookDeltaX = 0;
+  private lastLookDeltaY = 0;
   private weaponSpeedMultiplier = 1;
   private lookSensitivityMultiplier = 1;
   private targetFovRadians: number;
@@ -85,7 +89,7 @@ export class PlayerController {
     this.camera.inputs.clear();
     this.camera.inertia = 0;
     this.camera.fov = this.config.fovRadians;
-    this.camera.minZ = 0.12;
+    this.camera.minZ = 0.08;
     this.camera.maxZ = 380;
 
     // Harita ölçeğine uygun çarpışma kapsülü (ellipsoid) ve yerçekimi
@@ -193,6 +197,8 @@ export class PlayerController {
       : this.config.mouseSensitivity;
     const lookSensitivity = baseLookSensitivity * this.lookSensitivityMultiplier;
 
+    this.lastLookDeltaX = input.lookDeltaX;
+    this.lastLookDeltaY = input.lookDeltaY;
     if (input.lookDeltaX !== 0 || input.lookDeltaY !== 0) {
       this.camera.rotation.y += input.lookDeltaX * lookSensitivity;
       this.camera.rotation.x = clampPitch(
@@ -255,8 +261,10 @@ export class PlayerController {
 
     const speed = resolveMoveSpeed(input, this.config, this.weaponSpeedMultiplier);
     const inputMag = Math.min(1, Math.hypot(input.moveX, input.moveY));
-    this.lastMoveRatio = Math.min(1, inputMag * (speed / this.config.sprintSpeed));
+    this.lastMoveRatio = Math.min(1, inputMag * (speed / this.config.walkSpeed));
     this.lastCrouching = input.crouch;
+    this.lastWalkingSlow = input.walkSlow && !input.crouch;
+    this.lastStrafeX = input.moveX;
 
     const stepDistance = speed * deltaSeconds;
 
@@ -272,11 +280,23 @@ export class PlayerController {
     this.camera.cameraDirection.copyFrom(this.moveVec);
   }
 
-  public getMovementContext(): { moveRatio: number; crouching: boolean; grounded: boolean } {
+  public getMovementContext(): {
+    moveRatio: number;
+    crouching: boolean;
+    grounded: boolean;
+    walkingSlow: boolean;
+    strafeX: number;
+    lookDeltaX: number;
+    lookDeltaY: number;
+  } {
     return {
       moveRatio: this.lastMoveRatio,
       crouching: this.lastCrouching,
       grounded: this.grounded,
+      walkingSlow: this.lastWalkingSlow,
+      strafeX: this.lastStrafeX,
+      lookDeltaX: this.lastLookDeltaX,
+      lookDeltaY: this.lastLookDeltaY,
     };
   }
 

@@ -181,6 +181,9 @@ export interface WeaponViewUpdate {
   reloadProgress: number;
   isScoped?: boolean;
   viewportAspect?: number;
+  strafeX?: number;
+  lookDeltaX?: number;
+  lookDeltaY?: number;
 }
 
 interface OvalArmSpec {
@@ -219,6 +222,9 @@ export class WeaponView {
   private readonly vmRimLight: PointLight;
   private pistolSlideNode: TransformNode | null = null;
   private awpBoltNode: TransformNode | null = null;
+  private butterflyRootNode: TransformNode | null = null;
+  private butterflySafeHandlePivot: TransformNode | null = null;
+  private butterflyBiteHandlePivot: TransformNode | null = null;
   private readonly meshes: Mesh[] = [];
   private readonly litMeshes: AbstractMesh[] = [];
   private readonly pbrMaterials: PBRMaterial[] = [];
@@ -237,9 +243,19 @@ export class WeaponView {
   private kickVelYaw = 0;
   private kickRollZ = 0;
   private kickVelRoll = 0;
-  // Mekanik animasyon durumları: 9MM kızak blowback, AWP sürgü çekme, bıçak savurma
+  // CS2 bakış ataleti (viewmodel sway), yan hareket eğimi ve iniş darbesi
+  private swayX = 0;
+  private swayY = 0;
+  private swayRotY = 0;
+  private swayRotZ = 0;
+  private strafeRoll = 0;
+  private wasGrounded = true;
+  private landDip = 0;
+  private landDipVel = 0;
+  // Mekanik animasyon durumları: 9MM kızak blowback, AWP sürgü çekme, kelebek bıçak açılış/savurma
   private pistolBlowbackElapsed = -1;
   private awpBoltElapsed = -1;
+  private knifeFlipProgress = 0;
   private equipDip = 0;
   private slashProgress = 0;
   private muzzleFlashTimer = 0;
@@ -253,6 +269,10 @@ export class WeaponView {
   private readonly baseZ = 0.46;
 
   constructor(scene: Scene, camera: Camera) {
+    // CS2 duvar içi geçme (wall clipping) kesin çözümü:
+    // Viewmodel mesh'leri renderingGroupId=1'de çizilir ve çizim öncesi yalnız derinlik tamponu temizlenir.
+    scene.setRenderingAutoClearDepthStencil(1, true, true, false);
+
     this.root = new TransformNode('viewmodel-root', scene);
     this.root.parent = camera;
     this.root.position.set(this.baseX, this.baseY, this.baseZ);
@@ -298,22 +318,39 @@ export class WeaponView {
       0.34,
     );
 
-    // Bıçak için soğuk metal parıltılı çelik + belirgin keskin kenar
-    const knifeBladeSteel = this.createAkColdSteelPbr(
-      'vm-knife-blade-steel',
+    // Kelebek Bıçak | Tiger Tooth — Altın-kehribar kaplan çizgili metalik namlu + parlak altın ağız + siyah/altın sap
+    const tigerToothBlade = this.createTigerToothBladePbr('vm-butterfly-tiger-blade', scene);
+    const tigerToothEdge = this.createPbr(
+      'vm-butterfly-tiger-edge',
       scene,
-      '#8d99a8',
-      0.74,
-      0.26,
-      0.58,
+      new Color3(0.98, 0.84, 0.36),
+      0.88,
+      0.14,
+      0.92,
     );
-    const knifeEdgeSteel = this.createAkColdSteelPbr(
-      'vm-knife-edge-steel',
+    const butterflyGoldInlay = this.createPbr(
+      'vm-butterfly-gold-inlay',
       scene,
-      '#c3cdd9',
-      0.8,
-      0.18,
-      0.68,
+      new Color3(0.84, 0.56, 0.09),
+      0.74,
+      0.24,
+      0.78,
+    );
+    const butterflyHandleBlack = this.createAkColdSteelPbr(
+      'vm-butterfly-handle-black',
+      scene,
+      '#14171c',
+      0.52,
+      0.34,
+      0.46,
+    );
+    const butterflyPivotSteel = this.createPbr(
+      'vm-butterfly-pivot-steel',
+      scene,
+      new Color3(0.62, 0.66, 0.72),
+      0.82,
+      0.22,
+      0.7,
     );
     const sightDotMat = this.createPbr(
       'vm-sight-dot',
@@ -436,10 +473,11 @@ export class WeaponView {
     );
     this.buildKnifeModel(
       scene,
-      knifeBladeSteel,
-      knifeEdgeSteel,
-      akDarkSteel,
-      polymerMat,
+      tigerToothBlade,
+      tigerToothEdge,
+      butterflyHandleBlack,
+      butterflyGoldInlay,
+      butterflyPivotSteel,
       akGloveBlack,
       akGloveGuard,
       akSleeveRipstop,
@@ -459,6 +497,7 @@ export class WeaponView {
       node.setEnabled(key === id);
     }
     this.equipDip = 1;
+    this.knifeFlipProgress = id === 'knife_tactical' ? 1 : 0;
     this.slashProgress = 0;
     this.pistolBlowbackElapsed = -1;
     this.awpBoltElapsed = -1;
@@ -468,6 +507,15 @@ export class WeaponView {
     if (this.awpBoltNode) {
       this.awpBoltNode.position.set(0, 0, 0);
       this.awpBoltNode.rotation.set(0, 0, 0);
+    }
+    if (this.butterflyRootNode) {
+      this.butterflyRootNode.rotation.set(0, 0, 0);
+    }
+    if (this.butterflySafeHandlePivot) {
+      this.butterflySafeHandlePivot.rotation.set(0, 0, 0);
+    }
+    if (this.butterflyBiteHandlePivot) {
+      this.butterflyBiteHandlePivot.rotation.set(0, 0, 0);
     }
     this.kickOffsetZ = 0;
     this.kickVelZ = 0;
@@ -560,6 +608,30 @@ export class WeaponView {
       bobY = Math.sin(this.bobTimer) * 0.0022;
     }
 
+    // 1b. CS2 bakış ataleti (mouse-look sway), yan strafe eğimi ve zıplama sonrası iniş darbesi
+    const lookDx = Math.max(-45, Math.min(45, params.lookDeltaX ?? 0));
+    const lookDy = Math.max(-45, Math.min(45, params.lookDeltaY ?? 0));
+    const swayLerp = Math.min(1, dt * 11.5);
+    const targetSwayX = -lookDx * 0.00075;
+    const targetSwayY = lookDy * 0.00055;
+    const targetSwayRotY = -lookDx * 0.0018;
+    const targetSwayRotZ = lookDx * 0.0014;
+    this.swayX += (targetSwayX - this.swayX) * swayLerp;
+    this.swayY += (targetSwayY - this.swayY) * swayLerp;
+    this.swayRotY += (targetSwayRotY - this.swayRotY) * swayLerp;
+    this.swayRotZ += (targetSwayRotZ - this.swayRotZ) * swayLerp;
+
+    const targetStrafeRoll = -(params.strafeX ?? 0) * 0.022;
+    this.strafeRoll += (targetStrafeRoll - this.strafeRoll) * Math.min(1, dt * 9.5);
+
+    if (!this.wasGrounded && params.grounded) {
+      this.landDipVel += 0.44;
+    }
+    this.wasGrounded = params.grounded;
+    const landDt = Math.min(dt, 0.033);
+    this.landDipVel += (-185 * this.landDip - 20 * this.landDipVel) * landDt;
+    this.landDip = Math.max(-0.012, Math.min(0.055, this.landDip + this.landDipVel * landDt));
+
     // 2. Yaylı (spring-damper) ateş geri tepmesi, çekme ve bıçak savurma animasyonu
     const spring = RECOIL_CONFIG.viewmodelSpring[this.activeWeapon];
     const stepDt = Math.min(dt, 0.033);
@@ -580,9 +652,33 @@ export class WeaponView {
 
     this.equipDip = Math.max(0, this.equipDip - dt * 5.0);
 
-    // 2b. Bıçak hızlı savurma yayı
+    // 2b. Kelebek bıçak CS2 açılış çevirmesi (flip-open) + hızlı savurma yayı
+    if (this.knifeFlipProgress > 0) {
+      this.knifeFlipProgress = Math.max(0, this.knifeFlipProgress - dt / 0.56);
+    }
     const slashCfg = RECOIL_CONFIG.knifeSlash;
     this.slashProgress = Math.max(0, this.slashProgress - dt / Math.max(0.05, slashCfg.durationSeconds));
+
+    if (this.butterflyRootNode && this.butterflySafeHandlePivot && this.butterflyBiteHandlePivot) {
+      if (this.knifeFlipProgress > 0) {
+        // CS2 kelebek bıçak çekiş: iki kol V şeklinde genişçe açılıp bilek hareketiyle kilitlenir
+        const p = 1 - this.knifeFlipProgress; // 0 -> 1
+        const openWave = Math.sin(Math.pow(p, 0.78) * Math.PI);
+        const twirl = Math.sin(p * Math.PI * 2) * (1 - p);
+        this.butterflyRootNode.rotation.set(twirl * 0.52, openWave * 0.36, -openWave * 0.55);
+        this.butterflySafeHandlePivot.rotation.x = openWave * 0.58;
+        this.butterflyBiteHandlePivot.rotation.x = -openWave * 1.95;
+      } else if (this.slashProgress > 0) {
+        const arc = Math.sin((1 - this.slashProgress) * Math.PI);
+        this.butterflyRootNode.rotation.set(arc * 0.14, 0, -arc * 0.16);
+        this.butterflySafeHandlePivot.rotation.x = 0.03;
+        this.butterflyBiteHandlePivot.rotation.x = -0.06 - arc * 0.24;
+      } else {
+        this.butterflyRootNode.rotation.set(0, 0, 0);
+        this.butterflySafeHandlePivot.rotation.x = 0.03;
+        this.butterflyBiteHandlePivot.rotation.x = -0.07;
+      }
+    }
 
     let slashX = 0;
     let slashY = 0;
@@ -677,14 +773,14 @@ export class WeaponView {
     }
 
     this.root.position.set(
-      this.baseX + xOffset + bobX + slashX,
-      this.baseY - bobY - reloadDropY - boltDipY - this.equipDip * 0.18 + slashY,
+      this.baseX + xOffset + bobX + this.swayX + slashX,
+      this.baseY - bobY + this.swayY - this.landDip - reloadDropY - boltDipY - this.equipDip * 0.18 + slashY,
       this.baseZ - this.kickOffsetZ + slashZ,
     );
     this.root.rotation.set(
-      -this.kickPitchX + this.equipDip * 0.28 + slashRotX,
-      this.kickYawY + slashRotY,
-      this.kickRollZ + reloadTiltZ + boltTiltZ + slashRotZ,
+      -this.kickPitchX + this.equipDip * 0.28 + this.landDip * 0.65 + slashRotX,
+      this.kickYawY + this.swayRotY + slashRotY,
+      this.kickRollZ + this.swayRotZ + this.strafeRoll + reloadTiltZ + boltTiltZ + slashRotZ,
     );
   }
 
@@ -722,6 +818,12 @@ export class WeaponView {
     this.pistolSlideNode = null;
     this.awpBoltNode?.dispose();
     this.awpBoltNode = null;
+    this.butterflySafeHandlePivot?.dispose();
+    this.butterflySafeHandlePivot = null;
+    this.butterflyBiteHandlePivot?.dispose();
+    this.butterflyBiteHandlePivot = null;
+    this.butterflyRootNode?.dispose();
+    this.butterflyRootNode = null;
 
     for (const node of this.proceduralWeaponNodes.values()) {
       node.dispose();
@@ -801,6 +903,7 @@ export class WeaponView {
       this.loadedWeaponGlbs.set(id, asset);
       for (const m of asset.meshes) {
         m.receiveShadows = false;
+        m.renderingGroupId = 1;
         this.litMeshes.push(m);
       }
       this.proceduralWeaponNodes.get(id)?.setEnabled(false);
@@ -822,6 +925,7 @@ export class WeaponView {
       this.loadedArmsGlb = asset;
       for (const m of asset.meshes) {
         m.receiveShadows = false;
+        m.renderingGroupId = 1;
         this.litMeshes.push(m);
       }
       for (const procArms of this.proceduralArmsNodes.values()) {
@@ -2091,14 +2195,15 @@ export class WeaponView {
   }
 
   // --------------------------------------------------------------------------
-  // 4) Taktik Karambit Bıçak — Soğuk metal parıltılı keskin ağız, CS2 sağ alt-orta açısı
+  // 4) CS2 Kelebek Bıçak | Tiger Tooth — Altın kaplan çizgili kavisli namlu + çift mafsallı siyah/altın sap
   // --------------------------------------------------------------------------
   private buildKnifeModel(
     scene: Scene,
-    bladeSteel: PBRMaterial,
-    bladeEdgeSteel: PBRMaterial,
-    darkSteel: PBRMaterial,
-    polymerMat: PBRMaterial,
+    tigerToothBlade: PBRMaterial,
+    tigerToothEdge: PBRMaterial,
+    handleBlack: PBRMaterial,
+    goldInlay: PBRMaterial,
+    pivotSteel: PBRMaterial,
     gloveMat: PBRMaterial,
     guardMat: PBRMaterial,
     sleeveMat: PBRMaterial,
@@ -2109,93 +2214,130 @@ export class WeaponView {
     const { weaponNode, armsNode } = this.createWeaponRig(
       'knife_tactical',
       scene,
-      new Vector3(-0.032, 0.038, 0.052),
-      new Vector3(-0.07, -0.22, 0.14),
+      new Vector3(-0.028, 0.034, 0.056),
+      new Vector3(-0.05, -0.22, 0.12),
     );
 
-    // Koyu ergonomik kavisli kabza
-    const handleShape: Vector3[] = [
-      new Vector3(-0.011, -0.018, 0),
-      new Vector3(0.011, -0.018, 0),
-      new Vector3(0.013, 0, 0),
-      new Vector3(0.011, 0.018, 0),
-      new Vector3(-0.011, 0.018, 0),
-      new Vector3(-0.013, 0, 0),
-      new Vector3(-0.011, -0.018, 0),
-    ];
-    const handlePath: Vector3[] = [
-      new Vector3(0, -0.01, -0.055),
-      new Vector3(0, -0.004, -0.01),
-      new Vector3(0, 0.006, 0.042),
-      new Vector3(0, 0.022, 0.095),
-    ];
-    const handle = MeshBuilder.ExtrudeShape(
-      'knife-karambit-handle',
-      {
-        shape: handleShape,
-        path: handlePath,
-        cap: Mesh.CAP_ALL,
-        sideOrientation: Mesh.DOUBLESIDE,
-      },
-      scene,
-    );
-    this.registerLitMesh(handle, weaponNode, polymerMat);
+    // Kelebek bıçak ana çevirme düğümü (CS2 açılış çevirmesi ve savurma için)
+    const knifeRoot = new TransformNode('butterfly-knife-root', scene);
+    knifeRoot.parent = weaponNode;
+    knifeRoot.position.set(0, 0.014, 0.068);
+    this.butterflyRootNode = knifeRoot;
 
-    // Parmak halkası (karambit pommel ring) ve balçak bileziği
-    const ring = MeshBuilder.CreateTorus(
-      'knife-ring',
-      { diameter: 0.048, thickness: 0.011, tessellation: 18 },
-      scene,
-    );
-    ring.position.set(0, -0.015, -0.072);
-    ring.rotation.z = Math.PI / 2;
-    this.registerLitMesh(ring, weaponNode, darkSteel);
-    this.addBox('knife-bolster', scene, weaponNode, { w: 0.026, h: 0.038, d: 0.016 }, 0, 0.022, 0.092, darkSteel);
-
-    // Soğuk metal parıltılı ana kavisli bıçak gövdesi
+    // 1) TIGER TOOTH KAVİSLİ CLIP-POINT BALISONG NAMLU (görseldeki gibi yukarı kıvrılan sivri uç)
     const bladeProfile: Vector3[] = [
-      new Vector3(-0.0042, -0.022, 0),
-      new Vector3(0.0042, -0.022, 0),
-      new Vector3(0.0014, 0.022, 0),
-      new Vector3(-0.0014, 0.022, 0),
-      new Vector3(-0.0042, -0.022, 0),
+      new Vector3(-0.0028, -0.023, 0),
+      new Vector3(0.0028, -0.023, 0),
+      new Vector3(0.0046, 0.002, 0),
+      new Vector3(0.0032, 0.021, 0),
+      new Vector3(-0.0032, 0.021, 0),
+      new Vector3(-0.0046, 0.002, 0),
+      new Vector3(-0.0028, -0.023, 0),
     ];
     const bladePath: Vector3[] = [
-      new Vector3(0, 0.024, 0.094),
-      new Vector3(0, 0.058, 0.148),
-      new Vector3(0, 0.082, 0.2),
-      new Vector3(0, 0.078, 0.248),
-      new Vector3(0, 0.048, 0.286),
+      new Vector3(0, 0.004, 0.012),
+      new Vector3(0, 0.024, 0.068),
+      new Vector3(0, 0.054, 0.128),
+      new Vector3(0, 0.092, 0.184),
+      new Vector3(0, 0.138, 0.228),
+      new Vector3(0, 0.172, 0.252),
     ];
     const blade = MeshBuilder.ExtrudeShapeCustom(
-      'knife-karambit-blade',
+      'butterfly-tiger-blade',
       {
         shape: bladeProfile,
         path: bladePath,
-        scaleFunction: (_i: number, dist: number) => Math.max(0.18, 1 - Math.pow(dist / 0.24, 2.2)),
+        scaleFunction: (_i: number, dist: number) => {
+          const u = Math.min(1, dist / 0.3);
+          // Dip kısımda tam genişlik, göbekte hafif dolgun, uçta jilet gibi sivrilir
+          const belly = 1 + Math.sin(u * Math.PI) * 0.12;
+          return Math.max(0.08, belly * (1 - Math.pow(u, 2.6) * 0.92));
+        },
         cap: Mesh.CAP_ALL,
         sideOrientation: Mesh.DOUBLESIDE,
       },
       scene,
     );
-    this.registerLitMesh(blade, weaponNode, bladeSteel);
+    this.registerLitMesh(blade, knifeRoot, tigerToothBlade);
 
-    // İç kaviste parlak bilenmiş keskin kenar şeridi (edge bevel)
+    // Namlu alt kavisinde parlak bilenmiş altın-çelik keskin kenar (honed edge bevel)
     const edgePath: Vector3[] = [
-      new Vector3(0, 0.008, 0.104),
-      new Vector3(0, 0.038, 0.152),
-      new Vector3(0, 0.062, 0.2),
-      new Vector3(0, 0.064, 0.246),
-      new Vector3(0, 0.048, 0.286),
+      new Vector3(0, -0.016, 0.024),
+      new Vector3(0, 0.004, 0.078),
+      new Vector3(0, 0.036, 0.136),
+      new Vector3(0, 0.078, 0.192),
+      new Vector3(0, 0.128, 0.232),
+      new Vector3(0, 0.172, 0.252),
     ];
     const edgeBevel = MeshBuilder.CreateTube(
-      'knife-blade-edge',
-      { path: edgePath, radius: 0.0024, tessellation: 6 },
+      'butterfly-tiger-edge',
+      { path: edgePath, radius: 0.0023, tessellation: 6 },
       scene,
     );
-    this.registerLitMesh(edgeBevel, weaponNode, bladeEdgeSteel);
+    this.registerLitMesh(edgeBevel, knifeRoot, tigerToothEdge);
 
-    // Ortak CS2 yassı oval ripstop kollar + katlı manşet + Velcro/saat bandı + mat siyah eldivenler
+    // Balisong sırt çentiği (tang horn) ve namlu dip gövdesi (tang)
+    this.addBox(
+      'butterfly-tang',
+      scene,
+      knifeRoot,
+      { w: 0.009, h: 0.044, d: 0.034 },
+      0,
+      0.002,
+      0.008,
+      tigerToothBlade,
+    );
+    const spineNotch = this.addBox(
+      'butterfly-spine-notch',
+      scene,
+      knifeRoot,
+      { w: 0.007, h: 0.016, d: 0.022 },
+      0,
+      0.03,
+      0.036,
+      tigerToothBlade,
+    );
+    spineNotch.rotation.x = -0.35;
+
+    // 2) ÇİFT DAİRESEL ÇELİK MAFSAL PİMİ (görseldeki iki belirgin siyah-çelik halka)
+    for (const [tag, py, pz] of [
+      ['safe', 0.016, 0.0],
+      ['bite', -0.015, 0.008],
+    ] as const) {
+      const collar = MeshBuilder.CreateCylinder(
+        `butterfly-pivot-collar-${tag}`,
+        { diameter: 0.021, height: 0.026, tessellation: 14 },
+        scene,
+      );
+      collar.position.set(0, py, pz);
+      collar.rotation.z = Math.PI / 2;
+      this.registerLitMesh(collar, knifeRoot, handleBlack);
+
+      const pin = MeshBuilder.CreateCylinder(
+        `butterfly-pivot-pin-${tag}`,
+        { diameter: 0.011, height: 0.029, tessellation: 12 },
+        scene,
+      );
+      pin.position.set(0, py, pz);
+      pin.rotation.z = Math.PI / 2;
+      this.registerLitMesh(pin, knifeRoot, pivotSteel);
+    }
+
+    // 3) İKİ PARÇALI MAFSALLI KELEBEK SAPLARI (mat siyah + uzun kavisli altın-kehribar iç oyuk şeritleri)
+    const safePivot = new TransformNode('butterfly-safe-pivot', scene);
+    safePivot.parent = knifeRoot;
+    safePivot.position.set(0, 0.016, 0.0);
+    this.butterflySafeHandlePivot = safePivot;
+
+    const bitePivot = new TransformNode('butterfly-bite-pivot', scene);
+    bitePivot.parent = knifeRoot;
+    bitePivot.position.set(0, -0.015, 0.008);
+    this.butterflyBiteHandlePivot = bitePivot;
+
+    this.buildButterflyHandleBar(scene, safePivot, 'safe', 1, handleBlack, goldInlay, pivotSteel, false);
+    this.buildButterflyHandleBar(scene, bitePivot, 'bite', -1, handleBlack, goldInlay, pivotSteel, true);
+
+    // 4) ORTAK CS2 YASSI OVAL RİPSTOP KOLLAR + KATLI MANŞET + VELCRO/SAAT BANDI + MAT SİYAH ELDİVENLER
     const K = VIEWMODEL_ARM_CONFIG.knife;
     this.buildOvalArmWithCuffAndStrap(
       scene,
@@ -2224,14 +2366,14 @@ export class WeaponView {
       gloveMat,
     );
 
-    // Sağ el (karambit kabzasını sıkıca kavrar + knuckle guard + 4 yuvarlak parmak + başparmak)
+    // Sağ el (kelebek bıçak saplarını sıkıca kavrar + knuckle guard + 4 yuvarlak parmak + başparmak)
     const rPalm = this.addCapsule('knife-r-palm', scene, armsNode, 0.03, 0.086, 0.014, -0.004, 0.006, gloveMat);
     rPalm.rotation.set(Math.PI / 2 + 0.14, -0.08, 0.1);
     rPalm.scaling.set(0.88, 1.0, 1.06);
     const rGuard = this.addCapsule('knife-r-guard', scene, armsNode, 0.011, 0.064, 0.038, 0.006, 0.014, guardMat);
     rGuard.rotation.set(Math.PI / 2 + 0.14, -0.08, 0.1);
-    this.addRoundedFingerSegment('knife-r-thumb-p', scene, armsNode, new Vector3(-0.01, 0.014, -0.006), new Vector3(-0.02, 0.024, 0.028), 0.0115, gloveMat);
-    this.addRoundedFingerSegment('knife-r-thumb-d', scene, armsNode, new Vector3(-0.02, 0.024, 0.028), new Vector3(-0.012, 0.024, 0.056), 0.01, gloveMat);
+    this.addRoundedFingerSegment('knife-r-thumb-p', scene, armsNode, new Vector3(-0.01, 0.016, -0.006), new Vector3(-0.02, 0.028, 0.03), 0.0115, gloveMat);
+    this.addRoundedFingerSegment('knife-r-thumb-d', scene, armsNode, new Vector3(-0.02, 0.028, 0.03), new Vector3(-0.012, 0.03, 0.062), 0.01, gloveMat);
     for (let f = 0; f < 4; f += 1) {
       const fz = -0.026 + f * 0.022;
       const fy = -0.004 + f * 0.008;
@@ -2249,6 +2391,88 @@ export class WeaponView {
     for (let f = 0; f < 4; f += 1) {
       const fx = -0.198 + f * 0.017;
       this.addRoundedFingerSegment(`knife-l-f-${f}`, scene, armsNode, new Vector3(fx, -0.082, 0.086), new Vector3(fx + 0.008, -0.104, 0.118), 0.0092, gloveMat);
+    }
+  }
+
+  /**
+   * Kelebek bıçağın tek bir kavisli siyah sap kolunu + iki yandaki altın-kehribar oyuk şeridini oluşturur.
+   */
+  private buildButterflyHandleBar(
+    scene: Scene,
+    pivot: TransformNode,
+    tag: string,
+    curveSign: 1 | -1,
+    handleBlack: PBRMaterial,
+    goldInlay: PBRMaterial,
+    pivotSteel: PBRMaterial,
+    withLatch: boolean,
+  ): void {
+    const barProfile: Vector3[] = [
+      new Vector3(-0.0095, -0.0082, 0),
+      new Vector3(0.0095, -0.0082, 0),
+      new Vector3(0.0108, 0, 0),
+      new Vector3(0.0095, 0.0082, 0),
+      new Vector3(-0.0095, 0.0082, 0),
+      new Vector3(-0.0108, 0, 0),
+      new Vector3(-0.0095, -0.0082, 0),
+    ];
+    const barPath: Vector3[] = [
+      new Vector3(0, 0, -0.004),
+      new Vector3(0, curveSign * 0.003, -0.056),
+      new Vector3(0, curveSign * 0.009, -0.114),
+      new Vector3(0, curveSign * 0.017, -0.168),
+    ];
+    const bar = MeshBuilder.ExtrudeShape(
+      `butterfly-handle-${tag}`,
+      {
+        shape: barProfile,
+        path: barPath,
+        cap: Mesh.CAP_ALL,
+        sideOrientation: Mesh.DOUBLESIDE,
+      },
+      scene,
+    );
+    this.registerLitMesh(bar, pivot, handleBlack);
+
+    // Her iki yüzde görseldeki uzun oval altın-kehribar şerit dolgusu
+    for (const side of [-1, 1] as const) {
+      const inlayPath: Vector3[] = [
+        new Vector3(side * 0.0098, curveSign * 0.002, -0.03),
+        new Vector3(side * 0.0098, curveSign * 0.006, -0.086),
+        new Vector3(side * 0.0098, curveSign * 0.013, -0.142),
+      ];
+      const inlay = MeshBuilder.CreateTube(
+        `butterfly-inlay-${tag}-${side}`,
+        { path: inlayPath, radius: 0.0042, tessellation: 8 },
+        scene,
+      );
+      inlay.scaling.set(0.42, 1.0, 1.0);
+      this.registerLitMesh(inlay, pivot, goldInlay);
+    }
+
+    // Sap ucu küçük çelik vida pimi + alt sapta kilit mandalı (latch)
+    const endPin = MeshBuilder.CreateCylinder(
+      `butterfly-endpin-${tag}`,
+      { diameter: 0.006, height: 0.022, tessellation: 8 },
+      scene,
+    );
+    endPin.position.set(0, curveSign * 0.015, -0.158);
+    endPin.rotation.z = Math.PI / 2;
+    this.registerLitMesh(endPin, pivot, pivotSteel);
+
+    if (withLatch) {
+      const latch = this.addCapsule(
+        'butterfly-latch',
+        scene,
+        pivot,
+        0.0045,
+        0.024,
+        0,
+        curveSign * 0.018,
+        -0.178,
+        handleBlack,
+      );
+      latch.rotation.x = Math.PI / 2 - 0.35;
     }
   }
 
@@ -2302,6 +2526,7 @@ export class WeaponView {
       m.isPickable = false;
       m.checkCollisions = false;
       m.receiveShadows = false;
+      m.renderingGroupId = 1;
       this.meshes.push(m);
     }
 
@@ -2315,6 +2540,7 @@ export class WeaponView {
     mesh.isPickable = false;
     mesh.checkCollisions = false;
     mesh.receiveShadows = false;
+    mesh.renderingGroupId = 1;
     this.meshes.push(mesh);
     this.litMeshes.push(mesh);
   }
@@ -2463,6 +2689,86 @@ export class WeaponView {
     tex.wrapV = Texture.WRAP_ADDRESSMODE;
     this.textures.push(tex);
     return tex;
+  }
+
+  /**
+   * CS2 Kelebek Bıçak | Tiger Tooth için anotlanmış altın-kehribar zemin ve çapraz koyu bronz
+   * kaplan çizgili prosedürel metalik PBR malzemesi.
+   */
+  private createTigerToothBladePbr(name: string, scene: Scene): PBRMaterial {
+    const diff = new DynamicTexture(`${name}-diff`, { width: 256, height: 256 }, scene, true);
+    const ctx = diff.getContext();
+
+    // Zengin anotlanmış altın-kehribar metalik zemin
+    const baseGrad = ctx.createLinearGradient(0, 0, 256, 256);
+    baseGrad.addColorStop(0, '#c98610');
+    baseGrad.addColorStop(0.32, '#eab126');
+    baseGrad.addColorStop(0.64, '#f5c73d');
+    baseGrad.addColorStop(1, '#c4800d');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Çapraz keskin koyu bronz-kahve kaplan çizgileri (Tiger Tooth deseni)
+    for (let s = -2; s < 11; s += 1) {
+      const yBase = s * 32;
+      ctx.beginPath();
+      ctx.moveTo(-20, yBase);
+      for (let x = 0; x <= 276; x += 24) {
+        const wave = Math.sin(x * 0.045 + s * 1.4) * 7;
+        ctx.lineTo(x, yBase + x * 0.42 + wave);
+      }
+      ctx.lineWidth = 10 + (s % 3) * 3;
+      ctx.strokeStyle = 'rgba(68, 34, 4, 0.84)';
+      ctx.stroke();
+
+      // Çizgi merkezinde daha koyu derin bronz damar
+      ctx.lineWidth = 4.5 + (s % 2) * 2;
+      ctx.strokeStyle = 'rgba(34, 15, 2, 0.78)';
+      ctx.stroke();
+
+      // Çizgi kenarında ince parlak altın yansıma vurgusu
+      ctx.beginPath();
+      ctx.moveTo(-20, yBase - 8);
+      for (let x = 0; x <= 276; x += 24) {
+        const wave = Math.sin(x * 0.045 + s * 1.4) * 7;
+        ctx.lineTo(x, yBase - 8 + x * 0.42 + wave);
+      }
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(255, 232, 130, 0.42)';
+      ctx.stroke();
+    }
+
+    // İnce fırçalanmış çelik mikro çizgileri
+    for (let i = 0; i < 220; i += 1) {
+      const x = (i * 53) % 256;
+      const y = (i * 89) % 256;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 240, 170, 0.14)' : 'rgba(60, 30, 5, 0.12)';
+      ctx.fillRect(x, y, 16 + (i % 24), 1);
+    }
+
+    diff.update();
+    diff.wrapU = Texture.WRAP_ADDRESSMODE;
+    diff.wrapV = Texture.WRAP_ADDRESSMODE;
+    diff.uScale = 1.4;
+    diff.vScale = 1.4;
+    this.textures.push(diff);
+
+    const norm = this.createProceduralNormalMap(`${name}-norm`, scene, 128, 0.5, (x, y) => {
+      const brush = Math.sin(y * 1.9 + x * 0.12) * 0.25;
+      const stripe = Math.sin((y - x * 0.42) * 0.38) * 0.35;
+      return brush + stripe;
+    });
+
+    const mat = new PBRMaterial(name, scene);
+    mat.albedoTexture = diff;
+    mat.albedoColor = new Color3(1.0, 0.96, 0.86);
+    mat.bumpTexture = norm;
+    mat.bumpTexture.level = 0.09;
+    mat.metallic = 0.84;
+    mat.roughness = 0.2;
+    mat.environmentIntensity = 0.86;
+    this.pbrMaterials.push(mat);
+    return mat;
   }
 
   /**

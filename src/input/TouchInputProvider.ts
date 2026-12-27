@@ -22,7 +22,6 @@ export interface TouchControlElements {
 const JOYSTICK_MAX_RADIUS = 46;
 const JOYSTICK_DEADZONE = 0.14;
 const JOYSTICK_SLOW_THRESHOLD = 0.45;
-const JOYSTICK_SPRINT_THRESHOLD = 0.92;
 
 /**
  * Mobil çoklu dokunma (Multi-Touch) giriş sağlayıcısı:
@@ -212,7 +211,7 @@ export class TouchInputProvider implements IInputProvider {
     out.lookDeltaX = this.pendingLookX;
     out.lookDeltaY = this.pendingLookY;
     out.walkSlow = this.joystickMagnitude > 0 && this.joystickMagnitude < JOYSTICK_SLOW_THRESHOLD;
-    out.sprint = this.joystickMagnitude >= JOYSTICK_SPRINT_THRESHOLD && !this.crouchActive;
+    out.sprint = false;
     out.crouch = this.crouchActive;
     out.jump = this.pendingJump;
     out.fire = this.firePointerId !== null;

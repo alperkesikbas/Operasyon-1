@@ -28,6 +28,22 @@ interface PooledDebris extends PooledParticle {
   spinZ: number;
 }
 
+interface PooledTracer {
+  mesh: Mesh;
+  remainingSeconds: number;
+  lifetimeSeconds: number;
+}
+
+interface PooledShell {
+  mesh: Mesh;
+  velocity: Vector3;
+  remainingSeconds: number;
+  lifetimeSeconds: number;
+  spinX: number;
+  spinY: number;
+  spinZ: number;
+}
+
 const MARK_POOL_SIZE = 36;
 const MARK_LIFETIME_SECONDS = 10.0;
 const MARK_FADE_SECONDS = 2.8;
@@ -43,6 +59,10 @@ const DEBRIS_POOL_SIZE = 30;
 const DEBRIS_PER_IMPACT = 5;
 const DEBRIS_GRAVITY = -14.5;
 
+const TRACER_POOL_SIZE = 10;
+const SHELL_POOL_SIZE = 18;
+const SHELL_GRAVITY = -11.8;
+
 /**
  * Duvar ve siperlerde solan mermi izi (decal) + çarpma anında çoklu toz ve kıvılcım
  * parçacıkları için mobil dostu nesne havuzu (Object Pool).
@@ -52,22 +72,29 @@ export class ImpactPool {
   private readonly sparks: PooledParticle[] = [];
   private readonly dustPuffs: PooledParticle[] = [];
   private readonly debrisChunks: PooledDebris[] = [];
+  private readonly tracers: PooledTracer[] = [];
+  private readonly shells: PooledShell[] = [];
 
   private readonly markMaterial: StandardMaterial;
   private readonly sparkMaterial: StandardMaterial;
   private readonly dustMaterial: StandardMaterial;
   private readonly debrisMaterial: StandardMaterial;
+  private readonly tracerMaterial: StandardMaterial;
+  private readonly shellMaterial: StandardMaterial;
   private readonly textures: DynamicTexture[] = [];
 
   private readonly offsetVec = new Vector3();
   private readonly targetVec = new Vector3();
   private readonly tangentA = new Vector3();
   private readonly tangentB = new Vector3();
+  private readonly tracerMid = new Vector3();
 
   private markCursor = 0;
   private sparkCursor = 0;
   private dustCursor = 0;
   private debrisCursor = 0;
+  private tracerCursor = 0;
+  private shellCursor = 0;
   private disposed = false;
 
   constructor(scene: Scene) {
@@ -100,6 +127,20 @@ export class ImpactPool {
     this.debrisMaterial = new StandardMaterial('mat-bullet-debris', scene);
     this.debrisMaterial.diffuseColor = new Color3(0.18, 0.15, 0.12);
     this.debrisMaterial.specularColor = new Color3(0.04, 0.04, 0.04);
+
+    // 5) CS2 süpersonik mermi izi (tracer) malzemesi
+    this.tracerMaterial = new StandardMaterial('mat-bullet-tracer', scene);
+    this.tracerMaterial.emissiveColor = new Color3(1.0, 0.9, 0.62);
+    this.tracerMaterial.diffuseColor = Color3.Black();
+    this.tracerMaterial.disableLighting = true;
+    this.tracerMaterial.alphaMode = Constants.ALPHA_ADD;
+
+    // 6) Boş pirinç kovan malzemesi
+    this.shellMaterial = new StandardMaterial('mat-brass-shell', scene);
+    this.shellMaterial.diffuseColor = new Color3(0.84, 0.65, 0.24);
+    this.shellMaterial.specularColor = new Color3(1.0, 0.88, 0.5);
+    this.shellMaterial.emissiveColor = new Color3(0.18, 0.13, 0.04);
+    this.shellMaterial.specularPower = 48;
 
     for (let i = 0; i < MARK_POOL_SIZE; i += 1) {
       const mesh = MeshBuilder.CreatePlane(`bullet-mark-${i}`, { size: 0.13 }, scene);
@@ -169,6 +210,114 @@ export class ImpactPool {
         spinZ: 0,
       });
     }
+
+    for (let i = 0; i < TRACER_POOL_SIZE; i += 1) {
+      const mesh = MeshBuilder.CreateBox(
+        `bullet-tracer-${i}`,
+        { width: 0.009, height: 0.009, depth: 1.0 },
+        scene,
+      );
+      mesh.material = this.tracerMaterial;
+      mesh.isPickable = false;
+      mesh.checkCollisions = false;
+      mesh.isVisible = false;
+      this.tracers.push({ mesh, remainingSeconds: 0, lifetimeSeconds: 0.05 });
+    }
+
+    for (let i = 0; i < SHELL_POOL_SIZE; i += 1) {
+      const mesh = MeshBuilder.CreateCylinder(
+        `brass-shell-${i}`,
+        { diameter: 0.0085, height: 0.028, tessellation: 7 },
+        scene,
+      );
+      mesh.material = this.shellMaterial;
+      mesh.isPickable = false;
+      mesh.checkCollisions = false;
+      mesh.isVisible = false;
+      this.shells.push({
+        mesh,
+        velocity: new Vector3(),
+        remainingSeconds: 0,
+        lifetimeSeconds: 0.55,
+        spinX: 0,
+        spinY: 0,
+        spinZ: 0,
+      });
+    }
+  }
+
+  /**
+   * Namludan hedef noktaya kısa ömürlü CS2 mermi izi (tracer) fırlatır.
+   */
+  public spawnTracer(start: Vector3, end: Vector3, heavy: boolean = false): void {
+    if (this.disposed) {
+      return;
+    }
+    const dist = Vector3.Distance(start, end);
+    if (dist < 0.8) {
+      return;
+    }
+    const tracer = this.tracers[this.tracerCursor];
+    this.tracerCursor = (this.tracerCursor + 1) % TRACER_POOL_SIZE;
+    if (!tracer) {
+      return;
+    }
+
+    const clampedLen = Math.min(dist, 95);
+    this.tracerMid.copyFrom(start).scaleInPlace(0.5);
+    this.offsetVec.copyFrom(end).subtractInPlace(start).normalize().scaleInPlace(clampedLen * 0.5);
+    tracer.mesh.position.copyFrom(start).addInPlace(this.offsetVec);
+    tracer.mesh.lookAt(end);
+    const thickness = heavy ? 1.55 : 0.95;
+    tracer.mesh.scaling.set(thickness, thickness, clampedLen);
+    tracer.lifetimeSeconds = heavy ? 0.075 : 0.044;
+    tracer.remainingSeconds = tracer.lifetimeSeconds;
+    tracer.mesh.visibility = heavy ? 0.92 : 0.62;
+    tracer.mesh.isVisible = true;
+  }
+
+  /**
+   * Kovan atma penceresinden sağ-yukarı dönerek fırlayan boş pirinç kovan oluşturur.
+   */
+  public spawnShellCasing(
+    origin: Vector3,
+    right: Vector3,
+    up: Vector3,
+    forward: Vector3,
+    scale: number = 1.0,
+  ): void {
+    if (this.disposed) {
+      return;
+    }
+    const shell = this.shells[this.shellCursor];
+    this.shellCursor = (this.shellCursor + 1) % SHELL_POOL_SIZE;
+    if (!shell) {
+      return;
+    }
+
+    shell.mesh.position.copyFrom(origin);
+    shell.mesh.rotation.set(
+      Math.random() * Math.PI,
+      Math.random() * Math.PI,
+      Math.random() * Math.PI,
+    );
+    shell.mesh.scaling.set(scale, scale, scale);
+
+    const rightSpd = 1.55 + Math.random() * 0.75;
+    const upSpd = 1.25 + Math.random() * 0.65;
+    const fwdSpd = 0.2 + Math.random() * 0.35;
+    shell.velocity.set(
+      right.x * rightSpd + up.x * upSpd + forward.x * fwdSpd,
+      right.y * rightSpd + up.y * upSpd + forward.y * fwdSpd,
+      right.z * rightSpd + up.z * upSpd + forward.z * fwdSpd,
+    );
+    shell.spinX = 18 + Math.random() * 14;
+    shell.spinY = (Math.random() - 0.5) * 22;
+    shell.spinZ = 14 + Math.random() * 16;
+    shell.lifetimeSeconds = 0.52 + Math.random() * 0.16;
+    shell.remainingSeconds = shell.lifetimeSeconds;
+    shell.mesh.visibility = 1;
+    shell.mesh.isVisible = true;
   }
 
   public spawnImpact(point: Vector3, normal: Vector3): void {
@@ -419,6 +568,43 @@ export class ImpactPool {
         slot.mesh.visibility = slot.remainingSeconds / MARK_FADE_SECONDS;
       }
     }
+
+    // Süpersonik mermi izleri (tracers)
+    for (const tracer of this.tracers) {
+      if (tracer.remainingSeconds <= 0) {
+        continue;
+      }
+      tracer.remainingSeconds -= deltaSeconds;
+      if (tracer.remainingSeconds <= 0) {
+        tracer.mesh.isVisible = false;
+        continue;
+      }
+      const ratio = tracer.remainingSeconds / tracer.lifetimeSeconds;
+      tracer.mesh.visibility = ratio * ratio * 0.85;
+    }
+
+    // Boş pirinç kovanlar
+    for (const shell of this.shells) {
+      if (shell.remainingSeconds <= 0) {
+        continue;
+      }
+      shell.remainingSeconds -= deltaSeconds;
+      if (shell.remainingSeconds <= 0) {
+        shell.mesh.isVisible = false;
+        continue;
+      }
+      shell.velocity.y += SHELL_GRAVITY * deltaSeconds;
+      shell.mesh.position.addInPlaceFromFloats(
+        shell.velocity.x * deltaSeconds,
+        shell.velocity.y * deltaSeconds,
+        shell.velocity.z * deltaSeconds,
+      );
+      shell.mesh.rotation.x += shell.spinX * deltaSeconds;
+      shell.mesh.rotation.y += shell.spinY * deltaSeconds;
+      shell.mesh.rotation.z += shell.spinZ * deltaSeconds;
+      const t = 1 - shell.remainingSeconds / shell.lifetimeSeconds;
+      shell.mesh.visibility = t > 0.72 ? (1 - t) / 0.28 : 1;
+    }
   }
 
   public dispose(): void {
@@ -447,10 +633,22 @@ export class ImpactPool {
     }
     this.debrisChunks.length = 0;
 
+    for (const tracer of this.tracers) {
+      tracer.mesh.dispose();
+    }
+    this.tracers.length = 0;
+
+    for (const shell of this.shells) {
+      shell.mesh.dispose();
+    }
+    this.shells.length = 0;
+
     this.markMaterial.dispose();
     this.sparkMaterial.dispose();
     this.dustMaterial.dispose();
     this.debrisMaterial.dispose();
+    this.tracerMaterial.dispose();
+    this.shellMaterial.dispose();
     for (const tex of this.textures) {
       tex.dispose();
     }

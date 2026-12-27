@@ -99,7 +99,7 @@ export class MobileControlsOverlay {
 
       <div id="hit-feedback" aria-live="polite"></div>
 
-      <div id="desktop-hint">Tıkla: Bakış Kilidi · Sol Tık: Ateş · Sağ Tık: Dürbün · R: Şarjör · 1-4 / Q: Silah · WASD · Space: Zıpla</div>
+      <div id="desktop-hint">Tıkla: Bakış Kilidi · Sol Tık: Ateş · Sağ Tık: Dürbün · R: Şarjör · 1-4 / Q: Silah · WASD · Shift: Sessiz Yürü · Ctrl: Çömel · Space: Zıpla</div>
 
       <div id="touch-look-zone" aria-label="Kamera sürükleme alanı"></div>
 

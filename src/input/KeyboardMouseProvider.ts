@@ -7,8 +7,8 @@ export interface KeyboardMouseOptions {
 }
 
 /**
- * Masaüstü (PC) giriş sağlayıcısı:
- * - WASD ile hareket, Shift ile koşma, Alt ile yavaş yürüme, C/Ctrl ile çömelme, Space ile zıplama
+ * Masaüstü (PC) giriş sağlayıcısı (CS2 tuş mantığı):
+ * - WASD ile normal koşu (silah ağırlığına göre), Shift/Alt ile sessiz yürüme, C/Ctrl ile çömelme, Space ile zıplama
  * - 1-2-3-4 ile silah seçimi, Q ile önceki silaha dönüş, R ile şarjör, Sağ Tık ile dürbün
  * - Canvas tıklamasıyla Pointer Lock + fare hareketiyle birinci şahıs bakışı
  */
@@ -164,8 +164,12 @@ export class KeyboardMouseProvider implements IInputProvider {
     out.moveY = moveY;
     out.lookDeltaX = this.pendingLookX;
     out.lookDeltaY = this.pendingLookY;
-    out.sprint = this.pressedKeys.has('ShiftLeft') || this.pressedKeys.has('ShiftRight');
-    out.walkSlow = this.pressedKeys.has('AltLeft') || this.pressedKeys.has('AltRight');
+    out.sprint = false;
+    out.walkSlow =
+      this.pressedKeys.has('ShiftLeft') ||
+      this.pressedKeys.has('ShiftRight') ||
+      this.pressedKeys.has('AltLeft') ||
+      this.pressedKeys.has('AltRight');
     out.crouch =
       this.pressedKeys.has('KeyC') ||
       this.pressedKeys.has('ControlLeft') ||
