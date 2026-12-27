@@ -11,6 +11,7 @@ import { InputManager } from '../input/InputManager';
 import { PlayerController } from '../player/PlayerController';
 import { MobileControlsOverlay } from '../ui/MobileControlsOverlay';
 import { ImpactPool } from './ImpactPool';
+import { RECOIL_CONFIG } from './RecoilConfig';
 import { ShotResult, WeaponSystem, calculateShotDamage } from './WeaponSystem';
 import { WeaponView } from './WeaponView';
 
@@ -174,7 +175,7 @@ export class ShootingController {
 
   private handleShot(shot: ShotResult): void {
     this.audio.playWeaponFire(shot.weapon.id);
-    this.view.triggerFireVisual();
+    this.view.triggerFireVisual(shot.recoil.yaw, shot.sprayIndex);
 
     const camera = this.player.camera;
     this.rayOrigin.copyFrom(camera.globalPosition);
@@ -182,9 +183,9 @@ export class ShootingController {
     camera.getDirectionToRef(Vector3.Right(), this.rightAxis);
     camera.getDirectionToRef(Vector3.Up(), this.upAxis);
 
-    // Hareket ve seri atış dağılması (spread) + tekrarlanabilir sekme yönü
-    const randYaw = (Math.random() * 2 - 1) * shot.spreadRadians + shot.recoil.yaw * 0.45;
-    const randPitch = (Math.random() * 2 - 1) * shot.spreadRadians + shot.recoil.pitch * 0.35;
+    // Gerçek mermi sapması: öğrenilebilir sprey açısı + duruş/hareket rastgele dağılması
+    const randYaw = (Math.random() * 2 - 1) * shot.spreadRadians + shot.aimOffset.yaw;
+    const randPitch = (Math.random() * 2 - 1) * shot.spreadRadians + shot.aimOffset.pitch;
 
     this.spreadDir
       .copyFrom(this.rayDirection)
@@ -203,9 +204,28 @@ export class ShootingController {
       return mesh.isPickable && mesh.isVisible && mesh.isEnabled();
     });
 
-    // Kamera geri tepmesi (bıçak savurmada sıfır)
+    // Kalıcı kamera yükselmesi + kısa aim-punch + mikro FOV tepkisi (bıçak savurmada sıfır)
+    const punch = RECOIL_CONFIG.cameraPunch[shot.weapon.id];
+    const crouchScale = shot.crouching ? RECOIL_CONFIG.stance.crouchRecoilMultiplier : 1.0;
     if (shot.recoil.pitch !== 0 || shot.recoil.yaw !== 0) {
-      this.player.applyRecoilKick(shot.recoil.pitch, shot.recoil.yaw);
+      this.player.applyRecoilKick(
+        shot.recoil.pitch * punch.cameraKickPitchScale,
+        shot.recoil.yaw * punch.cameraKickYawScale,
+      );
+      const yawDir =
+        shot.recoil.yaw !== 0
+          ? Math.sign(shot.recoil.yaw)
+          : shot.sprayIndex % 2 === 0
+            ? 1
+            : -1;
+      this.player.applyAimPunch(
+        punch.aimPunchPitch * crouchScale,
+        yawDir * punch.aimPunchYaw * crouchScale,
+        shot.wasScoped ? 0 : punch.fovKickRadians,
+        punch.punchStiffness,
+        punch.punchDamping,
+        punch.fovRecoveryRate,
+      );
     }
 
     if (!pick || !pick.hit || !pick.pickedMesh || !pick.pickedPoint) {

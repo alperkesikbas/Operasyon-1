@@ -1,3 +1,5 @@
+import { RECOIL_CONFIG } from '../weapons/RecoilConfig';
+
 export type WeaponId = 'rifle_ak' | 'pistol_9mm' | 'sniper_awp' | 'knife_tactical';
 export type WeaponSlot = 1 | 2 | 3 | 4;
 export type FireMode = 'auto' | 'semi' | 'melee';
@@ -106,22 +108,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     shotSpreadIncrement: 0.0055,
     maxSpread: 0.095,
     recoilRecoveryRate: 9.0,
-    recoilPattern: [
-      { yaw: 0.0, pitch: 0.008 },
-      { yaw: 0.002, pitch: 0.014 },
-      { yaw: -0.002, pitch: 0.018 },
-      { yaw: 0.004, pitch: 0.021 },
-      { yaw: 0.008, pitch: 0.022 },
-      { yaw: 0.011, pitch: 0.018 },
-      { yaw: 0.009, pitch: 0.014 },
-      { yaw: -0.004, pitch: 0.011 },
-      { yaw: -0.012, pitch: 0.009 },
-      { yaw: -0.015, pitch: 0.008 },
-      { yaw: -0.011, pitch: 0.007 },
-      { yaw: 0.005, pitch: 0.007 },
-      { yaw: 0.013, pitch: 0.006 },
-      { yaw: 0.01, pitch: 0.006 },
-    ],
+    recoilPattern: [...RECOIL_CONFIG.akSprayPattern],
   },
 
   pistol_9mm: {

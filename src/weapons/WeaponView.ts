@@ -14,12 +14,77 @@ import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Scene } from '@babylonjs/core/scene';
 import { WeaponId } from '../data/weapons';
+import { RECOIL_CONFIG } from './RecoilConfig';
 import {
   ARMS_GLB_FILE,
   LoadedGlbAsset,
   WEAPON_GLB_FILES,
   tryLoadOptionalGlb,
 } from './ViewmodelGlbLoader';
+
+/**
+ * AK-47M önkol, katlı kumaş manşet, saat/Velcro bilek bandı ve mat siyah eldiven
+ * tüm ölçü/açı parametreleri tek nesnede toplanır.
+ */
+export const VIEWMODEL_ARM_CONFIG = {
+  /** Sol kol (ekranın sol alt köşesinden el kundağı altına uzanan yassı oval kıvrımlı önkol) */
+  leftArm: {
+    elbow: { x: -0.44, y: -0.27, z: -0.08 },
+    midControl: { x: -0.21, y: -0.155, z: 0.095 },
+    wrist: { x: -0.022, y: -0.05, z: 0.218 },
+    elbowRadius: 0.084,
+    wristRadius: 0.039,
+    /** Hafif yassı oval kesit oranı (dik/yatay) */
+    ovalSquash: 0.78,
+    spineSteps: 10,
+    ringSegments: 16,
+    /** Katlı kalın kumaş manşet aralığı ve taşma çarpanı */
+    cuffStartT: 0.84,
+    cuffEndT: 0.96,
+    cuffRadiusScale: 1.17,
+    /** Koyu Velcro / taktik saat kayışı bandı */
+    strapStartT: 0.955,
+    strapEndT: 1.035,
+    strapRadiusScale: 1.05,
+    watchSize: { w: 0.028, h: 0.011, d: 0.032 },
+  },
+  /** Sol eldivenli el (ahşap alt kundağı alttan ve iki yandan sıkıca kavrar) */
+  leftHand: {
+    palmPos: { x: -0.002, y: -0.044, z: 0.268 },
+    palmSize: { w: 0.072, h: 0.038, d: 0.098 },
+    palmRot: { x: 0.06, y: 0.08, z: -0.1 },
+    knuckleGuardPos: { x: -0.034, y: -0.037, z: 0.272 },
+    knuckleGuardSize: { w: 0.016, h: 0.024, d: 0.082 },
+    knucklePodZOffsets: [-0.028, -0.009, 0.01, 0.029] as readonly number[],
+    thumbBase: { x: -0.028, y: -0.028, z: 0.244 },
+    thumbJoint: { x: -0.033, y: -0.002, z: 0.273 },
+    thumbTip: { x: -0.027, y: 0.016, z: 0.305 },
+    thumbBaseRadius: 0.0125,
+    thumbTipRadius: 0.011,
+    /** Kundağın altından sağ yanına kıvrılan 4 ayrı yuvarlak parmak */
+    fingerZPositions: [0.304, 0.283, 0.262, 0.241] as readonly number[],
+    fingerTipHeights: [0.005, 0.006, 0.003, -0.002] as readonly number[],
+    fingerBaseRadius: 0.0102,
+    fingerTipRadius: 0.0092,
+  },
+  /** Sağ kol ve kabza eldiveni (ekranın sağ alt köşesinden dengeli giriş) */
+  rightArm: {
+    elbow: { x: 0.26, y: -0.24, z: -0.36 },
+    midControl: { x: 0.145, y: -0.175, z: -0.245 },
+    wrist: { x: 0.024, y: -0.094, z: -0.145 },
+    elbowRadius: 0.076,
+    wristRadius: 0.037,
+    ovalSquash: 0.8,
+    spineSteps: 8,
+    ringSegments: 14,
+    cuffStartT: 0.82,
+    cuffEndT: 0.96,
+    cuffRadiusScale: 1.15,
+    palmPos: { x: 0.01, y: -0.084, z: -0.092 },
+    palmSize: { w: 0.064, h: 0.074, d: 0.082 },
+    palmRot: { x: -0.24, y: 0, z: 0 },
+  },
+} as const;
 
 export interface WeaponViewUpdate {
   deltaSeconds: number;
@@ -90,8 +155,15 @@ export class WeaponView {
 
   private activeWeapon: WeaponId = 'rifle_ak';
   private bobTimer = 0;
+  // 2. derece yaylı (spring-damper) viewmodel geri tepme durumları
   private kickOffsetZ = 0;
+  private kickVelZ = 0;
   private kickPitchX = 0;
+  private kickVelPitch = 0;
+  private kickYawY = 0;
+  private kickVelYaw = 0;
+  private kickRollZ = 0;
+  private kickVelRoll = 0;
   private equipDip = 0;
   private slashProgress = 0;
   private muzzleFlashTimer = 0;
@@ -197,7 +269,36 @@ export class WeaponView {
     const akWood = this.createWalnutWoodPbr('vm-ak-walnut', scene);
     const akGripBakelite = this.createStippledPolymerPbr('vm-ak-grip-bakelite', scene, '#35201e');
 
-    // Tüm silahlarda ortak CS2 kırışık mat zeytin-antrasit kol + bilek kıvrımı + etli koyu taktik eldiven
+    // AK-47M özel koyu zeytin-gri ripstop kumaş kol + katlı manşet + Velcro/saat bandı + mat siyah eldiven
+    const akSleeveRipstop = this.createAkOliveRipstopPbr('vm-ak-olive-ripstop', scene, '#414a3f');
+    const akCuffRipstop = this.createAkOliveRipstopPbr('vm-ak-olive-cuff', scene, '#363e34');
+    const akStrapMat = this.createPbr(
+      'vm-ak-wrist-strap',
+      scene,
+      new Color3(0.11, 0.12, 0.14),
+      0.1,
+      0.72,
+      0.42,
+    );
+    const akWatchFaceMat = this.createPbr(
+      'vm-ak-watch-face',
+      scene,
+      new Color3(0.05, 0.07, 0.09),
+      0.2,
+      0.24,
+      0.7,
+    );
+    const akGloveBlack = this.createAkMatteBlackGlovePbr('vm-ak-glove-black', scene);
+    const akGloveGuard = this.createPbr(
+      'vm-ak-glove-guard',
+      scene,
+      new Color3(0.08, 0.09, 0.11),
+      0.14,
+      0.66,
+      0.38,
+    );
+
+    // Diğer silahlar (AWP/9MM/Bıçak) için dokunulmayan mevcut kol/eldiven malzemeleri
     const sleeveMat = this.createCs2SleevePbr('vm-cs2-sleeve', scene, '#252b24');
     const sleeveFoldMat = this.createCs2SleevePbr('vm-cs2-sleeve-fold', scene, '#1c211c');
     const gloveMat = this.createCs2GlovePbr('vm-cs2-glove', scene);
@@ -244,10 +345,12 @@ export class WeaponView {
       akBoltSteel,
       akWood,
       akGripBakelite,
-      gloveMat,
-      glovePad,
-      sleeveMat,
-      sleeveFoldMat,
+      akGloveBlack,
+      akGloveGuard,
+      akSleeveRipstop,
+      akCuffRipstop,
+      akStrapMat,
+      akWatchFaceMat,
     );
     this.buildPistolModel(
       scene,
@@ -295,13 +398,21 @@ export class WeaponView {
     }
     this.equipDip = 1;
     this.slashProgress = 0;
+    this.kickOffsetZ = 0;
+    this.kickVelZ = 0;
+    this.kickPitchX = 0;
+    this.kickVelPitch = 0;
+    this.kickYawY = 0;
+    this.kickVelYaw = 0;
+    this.kickRollZ = 0;
+    this.kickVelRoll = 0;
     this.muzzleFlashTimer = 0;
     this.muzzleLightPeak = 0;
     this.muzzleLight.intensity = 0;
     this.hideAllMuzzleFlashes();
   }
 
-  public triggerFireVisual(): void {
+  public triggerFireVisual(recoilYaw: number = 0, sprayIndex: number = 0): void {
     if (this.activeWeapon === 'knife_tactical') {
       this.slashProgress = 1;
       return;
@@ -309,8 +420,21 @@ export class WeaponView {
 
     const isSniper = this.activeWeapon === 'sniper_awp';
     const isRifle = this.activeWeapon === 'rifle_ak';
-    this.kickOffsetZ = isSniper ? 0.12 : isRifle ? 0.068 : 0.048;
-    this.kickPitchX = isSniper ? 0.22 : isRifle ? 0.115 : 0.088;
+    const spring = RECOIL_CONFIG.viewmodelSpring[this.activeWeapon];
+
+    // Yaylı (spring-damper) tepme hız darbeleri: geriye çekilme, namlu kalkışı, hafif yanal oynama/roll
+    const lateralDir =
+      Math.abs(recoilYaw) > 0.0005
+        ? Math.sign(recoilYaw)
+        : sprayIndex % 2 === 0
+          ? 1
+          : -1;
+    const jitter = 0.85 + Math.random() * 0.3;
+    this.kickVelZ += spring.kickBackZ * jitter;
+    this.kickVelPitch += spring.kickPitchX * jitter;
+    this.kickVelYaw += lateralDir * spring.kickYawY * (0.7 + Math.random() * 0.5);
+    this.kickVelRoll += -lateralDir * spring.kickRollZ * (0.75 + Math.random() * 0.45);
+
     this.muzzleFlashDuration = isSniper ? 0.072 : isRifle ? 0.056 : 0.044;
     this.muzzleFlashTimer = this.muzzleFlashDuration;
     this.muzzleLightPeak = isSniper ? 7.2 : isRifle ? 5.2 : 3.2;
@@ -357,9 +481,24 @@ export class WeaponView {
       bobY = Math.sin(this.bobTimer) * 0.0022;
     }
 
-    // 2. Ateş geri tepmesi, çekme ve bıçak savurma animasyonu sönümlemesi
-    this.kickOffsetZ = Math.max(0, this.kickOffsetZ - dt * 0.55);
-    this.kickPitchX = Math.max(0, this.kickPitchX - dt * 0.98);
+    // 2. Yaylı (spring-damper) ateş geri tepmesi, çekme ve bıçak savurma animasyonu
+    const spring = RECOIL_CONFIG.viewmodelSpring[this.activeWeapon];
+    const stepDt = Math.min(dt, 0.033);
+    const k = spring.stiffness;
+    const c = spring.damping;
+
+    this.kickVelZ += (-k * this.kickOffsetZ - c * this.kickVelZ) * stepDt;
+    this.kickOffsetZ = Math.max(-0.02, Math.min(0.14, this.kickOffsetZ + this.kickVelZ * stepDt));
+
+    this.kickVelPitch += (-k * this.kickPitchX - c * this.kickVelPitch) * stepDt;
+    this.kickPitchX = Math.max(-0.05, Math.min(0.28, this.kickPitchX + this.kickVelPitch * stepDt));
+
+    this.kickVelYaw += (-k * 0.85 * this.kickYawY - c * 0.95 * this.kickVelYaw) * stepDt;
+    this.kickYawY = Math.max(-0.1, Math.min(0.1, this.kickYawY + this.kickVelYaw * stepDt));
+
+    this.kickVelRoll += (-k * 0.8 * this.kickRollZ - c * 0.9 * this.kickVelRoll) * stepDt;
+    this.kickRollZ = Math.max(-0.14, Math.min(0.14, this.kickRollZ + this.kickVelRoll * stepDt));
+
     this.equipDip = Math.max(0, this.equipDip - dt * 5.0);
     this.slashProgress = Math.max(0, this.slashProgress - dt * 4.2);
 
@@ -409,8 +548,8 @@ export class WeaponView {
     );
     this.root.rotation.set(
       -this.kickPitchX + this.equipDip * 0.28 + slashRotX,
-      slashRotY,
-      reloadTiltZ + slashRotZ,
+      this.kickYawY + slashRotY,
+      this.kickRollZ + reloadTiltZ + slashRotZ,
     );
   }
 
@@ -591,10 +730,12 @@ export class WeaponView {
     satinSteel: PBRMaterial,
     akWood: PBRMaterial,
     gripMat: PBRMaterial,
-    gloveMat: PBRMaterial,
-    glovePad: PBRMaterial,
-    sleeveMat: PBRMaterial,
-    sleeveFoldMat: PBRMaterial,
+    akGloveBlack: PBRMaterial,
+    akGloveGuard: PBRMaterial,
+    akSleeveRipstop: PBRMaterial,
+    akCuffRipstop: PBRMaterial,
+    akStrapMat: PBRMaterial,
+    akWatchFaceMat: PBRMaterial,
   ): void {
     const stancePos = new Vector3(-0.004, 0.004, 0.025);
     const stanceRot = this.computeCrosshairAlignedRotation(stancePos, 0.006, 0.018, -0.026);
@@ -942,71 +1083,463 @@ export class WeaponView {
       darkSteel,
     );
 
-    // CS2 T-kolu tarzı kalın, dirsekten bileğe incelen sol alt köşe kolu + kundağı kavrayan eldiven
-    this.buildTwoArms(
+    // Sıfırdan kurulan AK-47M yassı oval kesitli kıvrımlı sol/sağ kol, katlı manşet, Velcro/saat bandı ve mat siyah eldiven
+    this.buildAkArmsAndGloves(
       scene,
       armsNode,
-      'ak',
-      {
-        wrist: new Vector3(-0.044, -0.048, 0.215),
-        elbow: new Vector3(-0.43, -0.27, -0.14),
-        midBend: new Vector3(-0.026, -0.042, 0.024),
-        palmPos: new Vector3(-0.016, -0.042, 0.27),
-        palmSize: { w: 0.088, h: 0.052, d: 0.104 },
-        palmRot: new Vector3(0.08, 0.14, -0.24),
-        knucklePos: new Vector3(-0.048, -0.026, 0.274),
-        knuckleSize: { w: 0.026, h: 0.03, d: 0.088 },
-        thumbPos: new Vector3(-0.038, 0.009, 0.264),
-        thumbSize: { w: 0.027, h: 0.027, d: 0.056 },
-        thumbRot: new Vector3(-0.16, 0.34, 0.12),
-        thumbTipPos: new Vector3(-0.025, 0.025, 0.302),
-        thumbTipSize: { w: 0.023, h: 0.022, d: 0.038 },
-        thumbTipRot: new Vector3(-0.05, 0.22, 0.08),
-        fingers: [0, 1, 2, 3].map((f) => ({
-          pos: new Vector3(0.025, -0.024, 0.232 + f * 0.024),
-          size: { w: 0.042, h: 0.023, d: 0.02 },
-          rot: new Vector3(0.05, 0, 0.34),
-          tipPos: new Vector3(0.036, 0.002, 0.232 + f * 0.024),
-          tipSize: { w: 0.022, h: 0.032, d: 0.018 },
-          tipRot: new Vector3(0.04, 0, -0.22),
-        })),
-        wristDiam: 0.08,
-        elbowDiam: 0.158,
-      },
-      {
-        wrist: new Vector3(0.028, -0.095, -0.148),
-        elbow: new Vector3(0.25, -0.23, -0.35),
-        midBend: new Vector3(0.024, -0.028, 0.018),
-        palmPos: new Vector3(0.012, -0.084, -0.092),
-        palmSize: { w: 0.068, h: 0.078, d: 0.086 },
-        palmRot: new Vector3(-0.24, 0, 0),
-        knucklePos: new Vector3(0.033, -0.074, -0.066),
-        knuckleSize: { w: 0.022, h: 0.062, d: 0.034 },
-        thumbPos: new Vector3(-0.026, -0.056, -0.08),
-        thumbSize: { w: 0.024, h: 0.026, d: 0.052 },
-        thumbRot: new Vector3(0.1, -0.32, 0),
-        fingers: [
-          {
-            pos: new Vector3(0.024, -0.046, -0.048),
-            size: { w: 0.018, h: 0.018, d: 0.056 },
-            rot: new Vector3(0.04, -0.22, 0),
-          },
-          ...[0, 1, 2].map((f) => ({
-            pos: new Vector3(-0.014, -0.074 - f * 0.02, -0.072),
-            size: { w: 0.042, h: 0.019, d: 0.021 },
-            rot: new Vector3(-0.24, 0, 0),
-          })),
-        ],
-        wristDiam: 0.076,
-        elbowDiam: 0.145,
-      },
-      gloveMat,
-      glovePad,
-      sleeveMat,
-      sleeveFoldMat,
+      akSleeveRipstop,
+      akCuffRipstop,
+      akStrapMat,
+      akWatchFaceMat,
+      akGloveBlack,
+      akGloveGuard,
     );
 
     this.muzzleFlashes.set('rifle_ak', this.createMuzzleFlash(scene, group, 0, 0.006, 0.74, 0.22));
+  }
+
+  /**
+   * AK-47M için sıfırdan kurulan yassı oval kesitli çok segmentli önkol + kalın katlı kumaş manşet +
+   * koyu Velcro/saat kayışı bandı + ahşap alt kundağı sıkıca kavrayan mat siyah taktik eldiven.
+   * Tüm ölçüler VIEWMODEL_ARM_CONFIG nesnesinden okunur.
+   */
+  private buildAkArmsAndGloves(
+    scene: Scene,
+    parent: TransformNode,
+    sleeveMat: PBRMaterial,
+    cuffMat: PBRMaterial,
+    strapMat: PBRMaterial,
+    watchFaceMat: PBRMaterial,
+    gloveMat: PBRMaterial,
+    guardMat: PBRMaterial,
+  ): void {
+    const L = VIEWMODEL_ARM_CONFIG.leftArm;
+    const H = VIEWMODEL_ARM_CONFIG.leftHand;
+    const R = VIEWMODEL_ARM_CONFIG.rightArm;
+
+    // 1) SOL KOL: Sol alt köşeden bileğe incelen, hafif yassı oval kesitli kıvrımlı önkol
+    const lElbow = new Vector3(L.elbow.x, L.elbow.y, L.elbow.z);
+    const lMid = new Vector3(L.midControl.x, L.midControl.y, L.midControl.z);
+    const lWrist = new Vector3(L.wrist.x, L.wrist.y, L.wrist.z);
+    const leftSpine = this.sampleQuadraticCurve(lElbow, lMid, lWrist, L.spineSteps);
+
+    this.buildOvalLoftedMesh(
+      'ak-l-forearm-oval',
+      scene,
+      parent,
+      leftSpine,
+      (t) => L.elbowRadius + (L.wristRadius - L.elbowRadius) * Math.pow(t, 0.92),
+      L.ovalSquash,
+      L.ringSegments,
+      sleeveMat,
+    );
+
+    // 2) SOL BİLEK: Belirgin katlanmış kalın kumaş manşet çıkıntısı
+    const cuffPts = this.sampleQuadraticSubrange(
+      lElbow,
+      lMid,
+      lWrist,
+      L.cuffStartT,
+      L.cuffEndT,
+      5,
+    );
+    this.buildOvalLoftedMesh(
+      'ak-l-folded-cuff',
+      scene,
+      parent,
+      cuffPts,
+      (t) => {
+        const baseR = L.elbowRadius + (L.wristRadius - L.elbowRadius) * (L.cuffStartT + t * (L.cuffEndT - L.cuffStartT));
+        const lip = 1 + Math.sin(t * Math.PI) * 0.07;
+        return baseR * L.cuffRadiusScale * lip;
+      },
+      L.ovalSquash,
+      L.ringSegments,
+      cuffMat,
+    );
+
+    // 3) SOL BİLEK: Koyu Velcro / saat kayışı bandı + mat saat gövdesi (boşluk ve gri sızma yok)
+    const wristTangent = lWrist.subtract(lMid).normalize();
+    const strapStart = this.evalQuadratic(lElbow, lMid, lWrist, L.strapStartT);
+    const strapEnd = lWrist.add(wristTangent.scale(0.024));
+    const strapMid = Vector3.Lerp(strapStart, strapEnd, 0.5);
+    this.buildOvalLoftedMesh(
+      'ak-l-velcro-strap',
+      scene,
+      parent,
+      [strapStart, strapMid, strapEnd],
+      () => L.wristRadius * L.strapRadiusScale,
+      L.ovalSquash,
+      L.ringSegments,
+      strapMat,
+    );
+
+    // Eldiven bilek iç geçişi (manşet içinden avuca kesintisiz bağlanır)
+    const gloveNeckStart = this.evalQuadratic(lElbow, lMid, lWrist, 0.93);
+    const gloveNeckEnd = new Vector3(H.palmPos.x - 0.008, H.palmPos.y - 0.002, H.palmPos.z - 0.024);
+    const gloveNeckMid = Vector3.Lerp(gloveNeckStart, gloveNeckEnd, 0.5);
+    this.buildOvalLoftedMesh(
+      'ak-l-glove-neck',
+      scene,
+      parent,
+      [gloveNeckStart, gloveNeckMid, gloveNeckEnd],
+      (t) => L.wristRadius * (0.98 - t * 0.08),
+      L.ovalSquash * 0.96,
+      14,
+      gloveMat,
+    );
+
+    // Bilek üst-sol tarafında koyu taktik saat / Velcro toka detayı
+    const watchPos = strapMid.add(new Vector3(-0.022, 0.024, -0.002));
+    const watchCase = this.addBox(
+      'ak-l-watch-case',
+      scene,
+      parent,
+      L.watchSize,
+      watchPos.x,
+      watchPos.y,
+      watchPos.z,
+      strapMat,
+    );
+    watchCase.rotation.set(0.28, 0.42, 0.45);
+    const watchDial = this.addBox(
+      'ak-l-watch-dial',
+      scene,
+      parent,
+      { w: L.watchSize.w * 0.72, h: 0.004, d: L.watchSize.d * 0.72 },
+      watchPos.x - 0.003,
+      watchPos.y + 0.005,
+      watchPos.z,
+      watchFaceMat,
+    );
+    watchDial.rotation.copyFrom(watchCase.rotation);
+
+    // 4) SOL ELDİVENLİ EL: Alt kundağa tam oturan geniş avuç bloğu (kopuk blok yok)
+    const palm = this.addCapsule(
+      'ak-l-palm',
+      scene,
+      parent,
+      H.palmSize.w * 0.5,
+      H.palmSize.d,
+      H.palmPos.x,
+      H.palmPos.y,
+      H.palmPos.z,
+      gloveMat,
+    );
+    palm.rotation.set(Math.PI / 2 + H.palmRot.x, H.palmRot.y, H.palmRot.z);
+    palm.scaling.set(1.0, 1.0, H.palmSize.h / H.palmSize.w);
+
+    // El sırtında mat siyah eklem koruması (knuckle guard + 4 küçük boğum kabartısı)
+    const guard = this.addCapsule(
+      'ak-l-knuckle-guard',
+      scene,
+      parent,
+      H.knuckleGuardSize.w * 0.65,
+      H.knuckleGuardSize.d,
+      H.knuckleGuardPos.x,
+      H.knuckleGuardPos.y,
+      H.knuckleGuardPos.z,
+      guardMat,
+    );
+    guard.rotation.set(Math.PI / 2 + 0.06, 0.08, -0.15);
+    guard.scaling.set(0.82, 1.0, 1.25);
+
+    H.knucklePodZOffsets.forEach((dz, idx) => {
+      const pod = MeshBuilder.CreateSphere(
+        `ak-l-knuckle-pod-${idx}`,
+        { diameter: 0.017, segments: 8 },
+        scene,
+      );
+      pod.position.set(H.knuckleGuardPos.x - 0.003, H.knuckleGuardPos.y + 0.003, H.knuckleGuardPos.z + dz);
+      pod.scaling.set(0.75, 0.9, 1.0);
+      this.registerLitMesh(pod, parent, guardMat);
+    });
+
+    // 5) SOL YANA DOĞAL YASLANAN YUVARLAK BAŞPARMAK (2 segmentli pürüzsüz kapsül)
+    const thumbBase = new Vector3(H.thumbBase.x, H.thumbBase.y, H.thumbBase.z);
+    const thumbJoint = new Vector3(H.thumbJoint.x, H.thumbJoint.y, H.thumbJoint.z);
+    const thumbTip = new Vector3(H.thumbTip.x, H.thumbTip.y, H.thumbTip.z);
+    this.addRoundedFingerSegment('ak-l-thumb-prox', scene, parent, thumbBase, thumbJoint, H.thumbBaseRadius, gloveMat);
+    this.addRoundedFingerSegment('ak-l-thumb-dist', scene, parent, thumbJoint, thumbTip, H.thumbTipRadius, gloveMat);
+
+    // 6) KUNDAĞIN ALT VE SAĞ YANINA KIVRILAN 4 AYRI YUVARLAK PARMAK
+    H.fingerZPositions.forEach((fz, fIdx) => {
+      const tipY = H.fingerTipHeights[fIdx] ?? 0.003;
+      const p0 = new Vector3(0.016, -0.04, fz);
+      const p1 = new Vector3(0.032, -0.024, fz);
+      const p2 = new Vector3(0.03, tipY, fz + 0.002);
+      const rScale = fIdx === 3 ? 0.88 : 1.0;
+      this.addRoundedFingerSegment(
+        `ak-l-finger-${fIdx}-prox`,
+        scene,
+        parent,
+        p0,
+        p1,
+        H.fingerBaseRadius * rScale,
+        gloveMat,
+      );
+      this.addRoundedFingerSegment(
+        `ak-l-finger-${fIdx}-dist`,
+        scene,
+        parent,
+        p1,
+        p2,
+        H.fingerTipRadius * rScale,
+        gloveMat,
+      );
+    });
+
+    // 7) SAĞ KOL VE KABZA ELDİVENİ (aynı zeytin-gri ripstop oval kol + katlı manşet + mat siyah eldiven)
+    const rElbow = new Vector3(R.elbow.x, R.elbow.y, R.elbow.z);
+    const rMid = new Vector3(R.midControl.x, R.midControl.y, R.midControl.z);
+    const rWrist = new Vector3(R.wrist.x, R.wrist.y, R.wrist.z);
+    const rightSpine = this.sampleQuadraticCurve(rElbow, rMid, rWrist, R.spineSteps);
+
+    this.buildOvalLoftedMesh(
+      'ak-r-forearm-oval',
+      scene,
+      parent,
+      rightSpine,
+      (t) => R.elbowRadius + (R.wristRadius - R.elbowRadius) * Math.pow(t, 0.92),
+      R.ovalSquash,
+      R.ringSegments,
+      sleeveMat,
+    );
+
+    const rCuffPts = this.sampleQuadraticSubrange(
+      rElbow,
+      rMid,
+      rWrist,
+      R.cuffStartT,
+      R.cuffEndT,
+      4,
+    );
+    this.buildOvalLoftedMesh(
+      'ak-r-folded-cuff',
+      scene,
+      parent,
+      rCuffPts,
+      (t) => {
+        const baseR = R.elbowRadius + (R.wristRadius - R.elbowRadius) * (R.cuffStartT + t * (R.cuffEndT - R.cuffStartT));
+        return baseR * R.cuffRadiusScale;
+      },
+      R.ovalSquash,
+      R.ringSegments,
+      cuffMat,
+    );
+
+    const rGloveStart = this.evalQuadratic(rElbow, rMid, rWrist, 0.92);
+    const rGloveEnd = new Vector3(R.palmPos.x + 0.008, R.palmPos.y - 0.006, R.palmPos.z - 0.02);
+    this.buildOvalLoftedMesh(
+      'ak-r-glove-neck',
+      scene,
+      parent,
+      [rGloveStart, Vector3.Lerp(rGloveStart, rGloveEnd, 0.5), rGloveEnd],
+      () => R.wristRadius * 0.95,
+      R.ovalSquash,
+      12,
+      gloveMat,
+    );
+
+    const rPalm = this.addCapsule(
+      'ak-r-palm',
+      scene,
+      parent,
+      R.palmSize.w * 0.52,
+      R.palmSize.h,
+      R.palmPos.x,
+      R.palmPos.y,
+      R.palmPos.z,
+      gloveMat,
+    );
+    rPalm.rotation.set(R.palmRot.x, R.palmRot.y, R.palmRot.z);
+    rPalm.scaling.set(0.92, 1.0, 1.18);
+
+    const rGuard = this.addCapsule(
+      'ak-r-knuckle-guard',
+      scene,
+      parent,
+      0.012,
+      0.06,
+      0.032,
+      -0.074,
+      -0.068,
+      guardMat,
+    );
+    rGuard.rotation.x = -0.24;
+
+    // Tetik parmağı + kabzayı saran 3 yuvarlak parmak + sağ başparmak
+    this.addRoundedFingerSegment(
+      'ak-r-trigger-finger',
+      scene,
+      parent,
+      new Vector3(0.026, -0.052, -0.078),
+      new Vector3(0.017, -0.046, -0.026),
+      0.009,
+      gloveMat,
+    );
+    this.addRoundedFingerSegment(
+      'ak-r-thumb',
+      scene,
+      parent,
+      new Vector3(-0.012, -0.062, -0.104),
+      new Vector3(-0.026, -0.052, -0.064),
+      0.0115,
+      gloveMat,
+    );
+    for (let f = 0; f < 3; f += 1) {
+      const fy = -0.072 - f * 0.02;
+      this.addRoundedFingerSegment(
+        `ak-r-grip-finger-${f}`,
+        scene,
+        parent,
+        new Vector3(0.012, fy, -0.076),
+        new Vector3(-0.026, fy - 0.004, -0.072),
+        0.0096,
+        gloveMat,
+      );
+    }
+  }
+
+  private evalQuadratic(p0: Vector3, p1: Vector3, p2: Vector3, t: number): Vector3 {
+    const u = 1 - t;
+    return new Vector3(
+      u * u * p0.x + 2 * u * t * p1.x + t * t * p2.x,
+      u * u * p0.y + 2 * u * t * p1.y + t * t * p2.y,
+      u * u * p0.z + 2 * u * t * p1.z + t * t * p2.z,
+    );
+  }
+
+  private sampleQuadraticCurve(p0: Vector3, p1: Vector3, p2: Vector3, steps: number): Vector3[] {
+    const pts: Vector3[] = [];
+    for (let i = 0; i <= steps; i += 1) {
+      pts.push(this.evalQuadratic(p0, p1, p2, i / steps));
+    }
+    return pts;
+  }
+
+  private sampleQuadraticSubrange(
+    p0: Vector3,
+    p1: Vector3,
+    p2: Vector3,
+    tStart: number,
+    tEnd: number,
+    steps: number,
+  ): Vector3[] {
+    const pts: Vector3[] = [];
+    for (let i = 0; i <= steps; i += 1) {
+      const t = tStart + (tEnd - tStart) * (i / steps);
+      pts.push(this.evalQuadratic(p0, p1, p2, t));
+    }
+    return pts;
+  }
+
+  /**
+   * Frenet burulması olmadan sabit yukarı eksenli, yassı oval kesitli ve çok segmentli
+   * yumuşak incelen kol/manşet yüzeyi (CreateRibbon) üretir.
+   */
+  private buildOvalLoftedMesh(
+    name: string,
+    scene: Scene,
+    parent: TransformNode,
+    spine: readonly Vector3[],
+    radiusAt: (t: number) => number,
+    ovalSquash: number,
+    ringSegments: number,
+    material: PBRMaterial,
+  ): Mesh {
+    const upRef = new Vector3(0, 1, 0);
+    const rings: Vector3[][] = [];
+    const lastIdx = spine.length - 1;
+
+    for (let i = 0; i <= lastIdx; i += 1) {
+      const p = spine[i]!;
+      const prev = spine[Math.max(0, i - 1)]!;
+      const next = spine[Math.min(lastIdx, i + 1)]!;
+      const tangent = next.subtract(prev);
+      if (tangent.lengthSquared() < 1e-8) {
+        tangent.set(0, 0, 1);
+      } else {
+        tangent.normalize();
+      }
+
+      const right = Vector3.Cross(upRef, tangent);
+      if (right.lengthSquared() < 1e-6) {
+        right.set(1, 0, 0);
+      } else {
+        right.normalize();
+      }
+      const localUp = Vector3.Cross(tangent, right).normalize();
+
+      const t = lastIdx > 0 ? i / lastIdx : 0;
+      const rx = radiusAt(t);
+      const ry = rx * ovalSquash;
+
+      const ring: Vector3[] = [];
+      for (let s = 0; s <= ringSegments; s += 1) {
+        const theta = (s / ringSegments) * Math.PI * 2;
+        const cos = Math.cos(theta);
+        const sin = Math.sin(theta);
+        ring.push(
+          new Vector3(
+            p.x + right.x * (rx * cos) + localUp.x * (ry * sin),
+            p.y + right.y * (rx * cos) + localUp.y * (ry * sin),
+            p.z + right.z * (rx * cos) + localUp.z * (ry * sin),
+          ),
+        );
+      }
+      rings.push(ring);
+    }
+
+    const mesh = MeshBuilder.CreateRibbon(
+      name,
+      {
+        pathArray: rings,
+        sideOrientation: Mesh.DOUBLESIDE,
+      },
+      scene,
+    );
+    this.registerLitMesh(mesh, parent, material);
+    return mesh;
+  }
+
+  /**
+   * İki eklem noktası arasında yönlendirilmiş yuvarlak parmak kapsülü kurar.
+   */
+  private addRoundedFingerSegment(
+    name: string,
+    scene: Scene,
+    parent: TransformNode,
+    start: Vector3,
+    end: Vector3,
+    radius: number,
+    material: PBRMaterial,
+  ): Mesh {
+    const dir = end.subtract(start);
+    const segLen = Math.max(0.004, dir.length());
+    const dirNorm = dir.scale(1 / segLen);
+    const totalHeight = Math.max(radius * 2.1, segLen + radius * 1.4);
+
+    const mesh = MeshBuilder.CreateCapsule(
+      name,
+      { radius, height: totalHeight, tessellation: 10 },
+      scene,
+    );
+    mesh.position.copyFrom(start).addInPlace(end).scaleInPlace(0.5);
+
+    const up = new Vector3(0, 1, 0);
+    const dot = Vector3.Dot(up, dirNorm);
+    if (dot < -0.9999) {
+      mesh.rotationQuaternion = Quaternion.RotationAxis(Axis.X, Math.PI);
+    } else if (dot > 0.9999) {
+      mesh.rotationQuaternion = Quaternion.Identity();
+    } else {
+      const axis = Vector3.Cross(up, dirNorm).normalize();
+      mesh.rotationQuaternion = Quaternion.RotationAxis(axis, Math.acos(dot));
+    }
+
+    this.registerLitMesh(mesh, parent, material);
+    return mesh;
   }
 
   // --------------------------------------------------------------------------
@@ -2292,6 +2825,137 @@ export class WeaponView {
     mat.metallic = 0.0;
     mat.roughness = 0.52;
     mat.environmentIntensity = 0.52;
+    this.pbrMaterials.push(mat);
+    return mat;
+  }
+
+  /**
+   * AK-47M kolu için mat siyah eldivenden net ayrılan koyu zeytin-gri ripstop kumaş PBR'i.
+   * İnce ripstop örgü + seyrek eğik kırışık normal haritası (boru boğumu oluşturmaz).
+   */
+  private createAkOliveRipstopPbr(name: string, scene: Scene, baseHex: string): PBRMaterial {
+    const diff = new DynamicTexture(`${name}-diff`, { width: 256, height: 256 }, scene, true);
+    const ctx = diff.getContext();
+
+    ctx.fillStyle = baseHex;
+    ctx.fillRect(0, 0, 256, 256);
+
+    // İnce ripstop çapraz/kare örgü dokusu
+    ctx.strokeStyle = 'rgba(26, 32, 24, 0.34)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 256; i += 10) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, 256);
+      ctx.moveTo(0, i);
+      ctx.lineTo(256, i);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 950; i += 1) {
+      const x = (i * 53 + Math.floor(i / 23) * 11) % 256;
+      const y = (i * 97 + Math.floor(i / 19) * 13) % 256;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(116, 128, 108, 0.1)' : 'rgba(18, 22, 17, 0.11)';
+      ctx.fillRect(x, y, 3, 2);
+    }
+
+    // Seyrek, yumuşak ve eğik kumaş kırışıklıkları
+    const obliqueFolds: Array<[number, number, number, number, number, number]> = [
+      [12, 34, 114, 92, 246, 78],
+      [4, 152, 134, 122, 252, 188],
+      [24, 218, 156, 198, 248, 244],
+    ];
+    for (const [x0, y0, cx, cy, x1, y1] of obliqueFolds) {
+      ctx.strokeStyle = 'rgba(16, 20, 15, 0.24)';
+      ctx.lineWidth = 14;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.quadraticCurveTo(cx, cy, x1, y1);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(124, 136, 116, 0.16)';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0 - 7);
+      ctx.quadraticCurveTo(cx, cy - 8, x1, y1 - 6);
+      ctx.stroke();
+    }
+
+    diff.update();
+    diff.wrapU = Texture.WRAP_ADDRESSMODE;
+    diff.wrapV = Texture.WRAP_ADDRESSMODE;
+    diff.uScale = 1.6;
+    diff.vScale = 1.6;
+    this.textures.push(diff);
+
+    const norm = this.createProceduralNormalMap(`${name}-norm`, scene, 128, 1.25, (x, y) => {
+      const oblique = Math.sin(x * 0.065 + y * 0.09 + Math.sin(x * 0.04) * 1.1) * 0.55;
+      const counter = Math.cos(x * 0.08 - y * 0.045) * 0.3;
+      const ripstop = (Math.sin(x * 1.25) + Math.sin(y * 1.25)) * 0.11;
+      return oblique + counter + ripstop;
+    });
+    norm.uScale = 1.6;
+    norm.vScale = 1.6;
+
+    const mat = new PBRMaterial(name, scene);
+    mat.albedoTexture = diff;
+    mat.albedoColor = new Color3(0.96, 0.98, 0.94);
+    mat.bumpTexture = norm;
+    mat.bumpTexture.level = 0.22;
+    mat.metallic = 0.0;
+    mat.roughness = 0.88;
+    mat.environmentIntensity = 0.56;
+    this.pbrMaterials.push(mat);
+    return mat;
+  }
+
+  /**
+   * AK-47M için koyu zeytin-gri kumaştan net ayrılan derin mat siyah taktik eldiven PBR'i.
+   */
+  private createAkMatteBlackGlovePbr(name: string, scene: Scene): PBRMaterial {
+    const diff = new DynamicTexture(`${name}-diff`, { width: 256, height: 256 }, scene, true);
+    const ctx = diff.getContext();
+
+    ctx.fillStyle = '#131519';
+    ctx.fillRect(0, 0, 256, 256);
+
+    for (let y = 0; y < 256; y += 8) {
+      for (let x = 0; x < 256; x += 8) {
+        const alt = ((x + y) / 8) % 2 === 0;
+        ctx.fillStyle = alt ? 'rgba(42, 46, 54, 0.34)' : 'rgba(6, 7, 9, 0.52)';
+        ctx.fillRect(x, y, 6, 4);
+      }
+    }
+
+    ctx.strokeStyle = 'rgba(5, 6, 8, 0.85)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(0, 84);
+    ctx.lineTo(256, 84);
+    ctx.moveTo(0, 176);
+    ctx.lineTo(256, 176);
+    ctx.stroke();
+
+    diff.update();
+    diff.wrapU = Texture.WRAP_ADDRESSMODE;
+    diff.wrapV = Texture.WRAP_ADDRESSMODE;
+    diff.uScale = 2.6;
+    diff.vScale = 2.6;
+    this.textures.push(diff);
+
+    const norm = this.createProceduralNormalMap(`${name}-norm`, scene, 128, 1.2, (x, y) => {
+      return Math.sin(x * 1.15) * Math.sin(y * 1.15) * 0.35;
+    });
+    norm.uScale = 2.6;
+    norm.vScale = 2.6;
+
+    const mat = new PBRMaterial(name, scene);
+    mat.albedoTexture = diff;
+    mat.albedoColor = new Color3(0.84, 0.86, 0.9);
+    mat.bumpTexture = norm;
+    mat.bumpTexture.level = 0.2;
+    mat.metallic = 0.03;
+    mat.roughness = 0.88;
+    mat.environmentIntensity = 0.36;
     this.pbrMaterials.push(mat);
     return mat;
   }

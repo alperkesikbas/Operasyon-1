@@ -1,5 +1,6 @@
 import { WeaponSlot } from '../data/weapons';
 import { TouchControlElements } from '../input/TouchInputProvider';
+import { RECOIL_CONFIG } from '../weapons/RecoilConfig';
 import { WeaponHudSnapshot } from '../weapons/WeaponSystem';
 import { MinimapRadar, resolveZoneLabel } from './MinimapRadar';
 
@@ -49,6 +50,8 @@ export class MobileControlsOverlay {
 
   private hitFeedbackTimer = 0;
   private roundTimerSeconds = 115; // 1:55 başlangıç sayacı
+  private targetCrosshairGapPx: number = RECOIL_CONFIG.crosshair.baseGapPx;
+  private currentCrosshairGapPx: number = RECOIL_CONFIG.crosshair.baseGapPx;
   private disposed = false;
 
   constructor(options: MobileOverlayOptions = {}) {
@@ -208,8 +211,13 @@ export class MobileControlsOverlay {
       this.scopeZoomLabelEl.textContent = snapshot.scopeLevel === 2 ? '5.5x' : '2.5x';
     }
 
-    const gapPx = Math.round(5 + snapshot.crosshairSpreadFactor * 18);
-    this.crosshairEl.style.setProperty('--ch-gap', `${gapPx}px`);
+    const ch = RECOIL_CONFIG.crosshair;
+    this.targetCrosshairGapPx = ch.baseGapPx + snapshot.crosshairSpreadFactor * ch.maxExtraGapPx;
+    // Ani atış/sıçrama genişlemeleri anında tepki verir, daralma yumuşakça toparlanır
+    if (this.targetCrosshairGapPx > this.currentCrosshairGapPx) {
+      this.currentCrosshairGapPx = this.targetCrosshairGapPx;
+      this.crosshairEl.style.setProperty('--ch-gap', `${Math.round(this.currentCrosshairGapPx)}px`);
+    }
 
     // 4 slot seçicide aktif silah vurgusu
     for (const [slot, btn] of this.slotButtonMap.entries()) {
@@ -278,6 +286,13 @@ export class MobileControlsOverlay {
   }
 
   public update(deltaSeconds: number): void {
+    const ch = RECOIL_CONFIG.crosshair;
+    const gapDiff = this.targetCrosshairGapPx - this.currentCrosshairGapPx;
+    if (Math.abs(gapDiff) > 0.1) {
+      this.currentCrosshairGapPx += gapDiff * Math.min(1, deltaSeconds * ch.smoothLerpRate);
+      this.crosshairEl.style.setProperty('--ch-gap', `${this.currentCrosshairGapPx.toFixed(1)}px`);
+    }
+
     if (this.hitFeedbackTimer > 0) {
       this.hitFeedbackTimer -= deltaSeconds;
       if (this.hitFeedbackTimer <= 0) {

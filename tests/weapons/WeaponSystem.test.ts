@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { WEAPONS } from '../../src/data/weapons';
 import {
+  RECOIL_CONFIG,
   WeaponSystem,
   calculateShotDamage,
   computeDynamicSpread,
@@ -241,6 +242,96 @@ describe('WeaponSystem — AWP-M, Çift Kademeli Dürbün, Bıçak ve Silaha Gö
     expect(ws.getActiveWeapon().id).toBe('sniper_awp');
     expect(ws.selectPreviousWeapon()).toBe(true);
     expect(ws.getActiveWeapon().id).toBe('rifle_ak');
+  });
+});
+
+describe('WeaponSystem — CS2 Öğrenilebilir AK-47M Sprey Deseni ve Eksponansiyel Toparlanma', () => {
+  it('AK-47M ilk 2 mermide nişangâha yakın kalır, devamında yukarı kalkıp sağ-sol-sağ salınır', () => {
+    const pattern = RECOIL_CONFIG.akSprayPattern;
+    expect(pattern.length).toBe(30);
+
+    // İlk 2 mermi nişangâha yakın
+    expect(Math.abs(pattern[0]!.yaw)).toBeLessThanOrEqual(0.001);
+    expect(Math.abs(pattern[1]!.yaw)).toBeLessThanOrEqual(0.002);
+    expect(pattern[0]!.pitch).toBeLessThan(pattern[3]!.pitch);
+    expect(pattern[1]!.pitch).toBeLessThan(pattern[4]!.pitch);
+
+    // 30 mermilik spreyde: yukarı yükseliş -> sağa -> sola -> sağa fazları
+    const ws = new WeaponSystem();
+    const shots = [];
+    for (let i = 0; i < 26; i += 1) {
+      const s = ws.update(i === 0 ? 0.016 : 0.11, true, false, STANDING_STILL);
+      if (s) {
+        shots.push(s);
+      }
+    }
+    expect(shots.length).toBe(26);
+    expect(shots[0]!.sprayIndex).toBe(0);
+    expect(shots[1]!.sprayIndex).toBe(1);
+    expect(shots[0]!.aimOffset.pitch).toBeLessThan(shots[5]!.aimOffset.pitch);
+
+    const rightPhaseYaw = shots.slice(7, 11).reduce((acc, s) => acc + s.recoil.yaw, 0);
+    const leftPhaseYaw = shots.slice(12, 19).reduce((acc, s) => acc + s.recoil.yaw, 0);
+    const returnRightYaw = shots.slice(21, 26).reduce((acc, s) => acc + s.recoil.yaw, 0);
+
+    expect(rightPhaseYaw).toBeGreaterThan(0.02);
+    expect(leftPhaseYaw).toBeLessThan(-0.05);
+    expect(returnRightYaw).toBeGreaterThan(0.03);
+  });
+
+  it('ateş kesilince sprey indeksi ve nişan sapması eksponansiyel (yumuşak sönümlemeli) toparlanır', () => {
+    const ws = new WeaponSystem();
+    for (let i = 0; i < 8; i += 1) {
+      ws.update(i === 0 ? 0.016 : 0.11, true, false, STANDING_STILL);
+    }
+
+    const peak = ws.getRecoilState();
+    expect(peak.sprayProgress).toBeGreaterThanOrEqual(7);
+    expect(peak.aimPitch).toBeGreaterThan(0.04);
+
+    // İlk 0.15s düşüşü, ikinci 0.15s düşüşünden büyük olmalıdır (eksponansiyel eğri)
+    ws.update(0.15, false, false, STANDING_STILL);
+    const mid1 = ws.getRecoilState();
+    ws.update(0.15, false, false, STANDING_STILL);
+    const mid2 = ws.getRecoilState();
+
+    const drop1 = peak.aimPitch - mid1.aimPitch;
+    const drop2 = mid1.aimPitch - mid2.aimPitch;
+    expect(mid1.aimPitch).toBeLessThan(peak.aimPitch);
+    expect(mid2.aimPitch).toBeLessThan(mid1.aimPitch);
+    expect(drop1).toBeGreaterThan(drop2);
+
+    // Yeterli bekleme sonunda tamamen sıfırlanır
+    ws.update(1.5, false, false, STANDING_STILL);
+    const settled = ws.getRecoilState();
+    expect(settled.sprayProgress).toBe(0);
+    expect(settled.aimPitch).toBe(0);
+    expect(settled.aimYaw).toBe(0);
+  });
+
+  it('çömelme sekme şiddetini ve sprey dağılmasını azaltır, dinamik crosshair artıp toparlanır', () => {
+    const standWs = new WeaponSystem();
+    const crouchWs = new WeaponSystem();
+
+    const standShot = standWs.update(0.016, true, false, STANDING_STILL);
+    const crouchShot = crouchWs.update(0.016, true, false, {
+      moveRatio: 0,
+      crouching: true,
+      grounded: true,
+    });
+
+    expect(crouchShot!.recoil.pitch).toBeLessThan(standShot!.recoil.pitch);
+    expect(crouchShot!.spreadRadians).toBeLessThan(standShot!.spreadRadians);
+
+    // Seri atışta crosshairSpreadFactor artar, ateş kesilince düşer
+    for (let i = 0; i < 6; i += 1) {
+      standWs.update(0.11, true, false, STANDING_STILL);
+    }
+    const sprayingCrosshair = standWs.getHudSnapshot().crosshairSpreadFactor;
+    standWs.update(1.2, false, false, STANDING_STILL);
+    const recoveredCrosshair = standWs.getHudSnapshot().crosshairSpreadFactor;
+
+    expect(sprayingCrosshair).toBeGreaterThan(recoveredCrosshair);
   });
 });
 

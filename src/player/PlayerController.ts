@@ -43,6 +43,15 @@ export class PlayerController {
   private weaponSpeedMultiplier = 1;
   private lookSensitivityMultiplier = 1;
   private targetFovRadians: number;
+  // Kısa kamera aim-punch yayı ve mikro FOV tepkisi
+  private punchPitch = 0;
+  private punchPitchVel = 0;
+  private punchYaw = 0;
+  private punchYawVel = 0;
+  private punchStiffness = 260;
+  private punchDamping = 26;
+  private fovKickOffset = 0;
+  private fovRecoveryRate = 15;
   private disposed = false;
 
   constructor(options: PlayerControllerOptions) {
@@ -120,12 +129,62 @@ export class PlayerController {
 
     const input = this.inputManager.getState();
 
-    // 0. Dürbün / normal görüş açısı (FOV) geçişi
-    const fovDiff = this.targetFovRadians - this.camera.fov;
-    if (Math.abs(fovDiff) > 0.001) {
-      this.camera.fov += fovDiff * Math.min(1, deltaSeconds * 20);
+    // 0. Dürbün / normal görüş açısı (FOV) geçişi + mikro FOV ateş tepkisi
+    if (Math.abs(this.fovKickOffset) > 0.0001) {
+      this.fovKickOffset *= Math.exp(-this.fovRecoveryRate * deltaSeconds);
+      if (Math.abs(this.fovKickOffset) < 0.0001) {
+        this.fovKickOffset = 0;
+      }
+    }
+    const desiredFov = this.targetFovRadians + this.fovKickOffset;
+    const fovDiff = desiredFov - this.camera.fov;
+    if (Math.abs(fovDiff) > 0.0005) {
+      this.camera.fov += fovDiff * Math.min(1, deltaSeconds * 22);
     } else {
-      this.camera.fov = this.targetFovRadians;
+      this.camera.fov = desiredFov;
+    }
+
+    // 0b. Kısa yaylı kamera aim-punch sönümlemesi (yalnızca delta uygulanır, fare kontrolüyle çakışmaz)
+    if (
+      Math.abs(this.punchPitch) > 0.00005 ||
+      Math.abs(this.punchPitchVel) > 0.0001 ||
+      Math.abs(this.punchYaw) > 0.00005 ||
+      Math.abs(this.punchYawVel) > 0.0001
+    ) {
+      const stepDt = Math.min(deltaSeconds, 0.033);
+      const prevPitch = this.punchPitch;
+      const prevYaw = this.punchYaw;
+
+      const pitchAcc = -this.punchStiffness * this.punchPitch - this.punchDamping * this.punchPitchVel;
+      this.punchPitchVel += pitchAcc * stepDt;
+      this.punchPitch += this.punchPitchVel * stepDt;
+
+      const yawAcc = -this.punchStiffness * this.punchYaw - this.punchDamping * this.punchYawVel;
+      this.punchYawVel += yawAcc * stepDt;
+      this.punchYaw += this.punchYawVel * stepDt;
+
+      const deltaPitch = this.punchPitch - prevPitch;
+      const deltaYaw = this.punchYaw - prevYaw;
+      this.camera.rotation.x = clampPitch(
+        this.camera.rotation.x - deltaPitch,
+        this.config.maxPitchRadians,
+      );
+      this.camera.rotation.y += deltaYaw;
+
+      if (
+        Math.abs(this.punchPitch) < 0.00005 &&
+        Math.abs(this.punchPitchVel) < 0.0005
+      ) {
+        this.punchPitch = 0;
+        this.punchPitchVel = 0;
+      }
+      if (
+        Math.abs(this.punchYaw) < 0.00005 &&
+        Math.abs(this.punchYawVel) < 0.0005
+      ) {
+        this.punchYaw = 0;
+        this.punchYawVel = 0;
+      }
     }
 
     // 1. Kamera bakış dönüşü (yaw & sınırlı pitch)
@@ -234,6 +293,28 @@ export class PlayerController {
       this.config.maxPitchRadians,
     );
     this.camera.rotation.y += yawRadians;
+  }
+
+  /**
+   * Kısa süreli yaylı kamera aim-punch ve mikro FOV genişleme tepkisi uygular.
+   */
+  public applyAimPunch(
+    pitchImpulse: number,
+    yawImpulse: number,
+    fovKickRadians: number,
+    stiffness: number = 260,
+    damping: number = 26,
+    fovRecoveryRate: number = 15,
+  ): void {
+    if (this.disposed) {
+      return;
+    }
+    this.punchStiffness = stiffness;
+    this.punchDamping = damping;
+    this.fovRecoveryRate = fovRecoveryRate;
+    this.punchPitchVel += pitchImpulse * 16;
+    this.punchYawVel += yawImpulse * 16;
+    this.fovKickOffset = Math.min(0.06, this.fovKickOffset + fovKickRadians);
   }
 
   public getPositionSnapshot(): { x: number; y: number; z: number } {

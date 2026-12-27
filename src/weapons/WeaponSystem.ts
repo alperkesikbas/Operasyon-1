@@ -8,6 +8,9 @@ import {
   WeaponId,
   WeaponSlot,
 } from '../data/weapons';
+import { RECOIL_CONFIG } from './RecoilConfig';
+
+export { RECOIL_CONFIG } from './RecoilConfig';
 
 export interface MovementAccuracyContext {
   /** Yatay hareket hızı oranı (0 = duruyor, 1 = koşuyor) */
@@ -24,10 +27,21 @@ export interface WeaponRuntimeState {
 export interface ShotResult {
   weapon: WeaponDefinition;
   recoil: RecoilStep;
+  /** Birikmiş CS2 sprey sapması (radyan; +yaw sağ, +pitch yukarı) */
+  aimOffset: RecoilStep;
   spreadRadians: number;
   shotIndex: number;
+  /** Öğrenilebilir sprey desenindeki aktif adım indeksi */
+  sprayIndex: number;
   ammoRemaining: number;
   wasScoped: boolean;
+  crouching: boolean;
+}
+
+export interface WeaponRecoilState {
+  sprayProgress: number;
+  aimPitch: number;
+  aimYaw: number;
 }
 
 export interface WeaponHudSnapshot {
@@ -64,9 +78,10 @@ export function calculateShotDamage(
 }
 
 /**
- * CS mantığı isabet/dağılma hesabı:
- * - Dururken ve çömelirken ilk mermi yüksek isabetlidir; hareket/zıplama ve seri atış dağılmayı artırır.
- * - Dürbünlü silahlarda (AWP-M) dürbün kapalıyken sapma yüksektir; dürbün açık ve sabit dururken nokta atışı verir.
+ * CS2 mantığı isabet/dağılma hesabı:
+ * - Çömelince en sıkı, ayakta normal, koşarken ve havadayken dağılma belirgin artar.
+ * - İlk 2 mermide seri atış rastgele sapması dar tutulur, devamında sprey ilerledikçe artar.
+ * - Dürbünlü silahlarda (AWP-M) dürbün kapalıyken sapma yüksek; dürbün açık ve sabitken nokta atışı verir.
  */
 export function computeDynamicSpread(
   weapon: WeaponDefinition,
@@ -78,14 +93,21 @@ export function computeDynamicSpread(
     return 0;
   }
 
+  const stance = RECOIL_CONFIG.stance;
   const isScoped = scopeLevel > 0 && weapon.scope !== undefined;
   const rawBase = isScoped && weapon.scope ? weapon.scope.scopedSpread : weapon.baseSpread;
-  const base = movement.crouching ? rawBase * weapon.crouchSpreadMultiplier : rawBase;
+  const base = movement.crouching
+    ? rawBase * weapon.crouchSpreadMultiplier * stance.crouchSpreadBonus
+    : rawBase;
 
   const clampedMove = Math.max(0, Math.min(1, movement.moveRatio));
-  const movePenalty = clampedMove * weapon.moveSpreadPenalty;
-  const airPenalty = movement.grounded ? 0 : weapon.airSpreadPenalty;
-  const sprayPenalty = Math.max(0, consecutiveShots) * weapon.shotSpreadIncrement;
+  const movePenalty = clampedMove * weapon.moveSpreadPenalty * stance.movePenaltyScale;
+  const airPenalty = movement.grounded ? 0 : weapon.airSpreadPenalty * stance.airPenaltyScale;
+
+  const shots = Math.max(0, consecutiveShots);
+  const earlyShotScale = shots < 2 ? stance.firstTwoShotsSpreadScale : 1.0;
+  const crouchSprayScale = movement.crouching ? stance.crouchSpraySpreadMultiplier : 1.0;
+  const sprayPenalty = shots * weapon.shotSpreadIncrement * earlyShotScale * crouchSprayScale;
 
   return Math.min(weapon.maxSpread, base + movePenalty + airPenalty + sprayPenalty);
 }
@@ -93,7 +115,8 @@ export function computeDynamicSpread(
 /**
  * Babylon.js'ten bağımsız saf silah mantığı:
  * 4 slotlu envanter, Q ile önceki silaha dönüş, çift kademeli AWP dürbünü,
- * yakın dövüş bıçağı, RPM atış zamanlayıcısı, şarjör/yedek mermi ve silaha göre hız çarpanı.
+ * yakın dövüş bıçağı, RPM atış zamanlayıcısı, öğrenilebilir CS2 sprey deseni
+ * ve eksponansiyel sekme toparlanması.
  */
 export class WeaponSystem {
   private readonly inventory = new Map<WeaponId, WeaponRuntimeState>();
@@ -105,6 +128,9 @@ export class WeaponSystem {
   private isReloading = false;
   private reloadElapsed = 0;
   private recoilProgress = 0;
+  private accumulatedAimPitch = 0;
+  private accumulatedAimYaw = 0;
+  private timeSinceLastShot = 1;
   private triggerWasHeld = false;
   private lastComputedSpread = 0;
   private scopeLevel: ScopeLevel = 0;
@@ -135,6 +161,14 @@ export class WeaponSystem {
     return state;
   }
 
+  public getRecoilState(): WeaponRecoilState {
+    return {
+      sprayProgress: this.recoilProgress,
+      aimPitch: this.accumulatedAimPitch,
+      aimYaw: this.accumulatedAimYaw,
+    };
+  }
+
   public getScopeLevel(): ScopeLevel {
     return this.scopeLevel;
   }
@@ -149,7 +183,7 @@ export class WeaponSystem {
     this.cancelReload();
     this.scopeLevel = 0;
     this.fireCooldown = 0.18;
-    this.recoilProgress = 0;
+    this.resetRecoilState();
     this.triggerWasHeld = false;
     return true;
   }
@@ -242,7 +276,7 @@ export class WeaponSystem {
   }
 
   /**
-   * Her karede zamanlayıcıları, şarjör dolumunu ve geri tepme toparlanmasını günceller.
+   * Her karede zamanlayıcıları, şarjör dolumunu ve eksponansiyel geri tepme toparlanmasını günceller.
    * Tetik basılıysa ve ateş/savurma uygunsa ShotResult döndürür.
    */
   public update(
@@ -258,6 +292,7 @@ export class WeaponSystem {
     if (this.fireCooldown > 0) {
       this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     }
+    this.timeSinceLastShot += dt;
 
     if (reloadRequested) {
       this.startReload();
@@ -275,9 +310,21 @@ export class WeaponSystem {
       }
     }
 
-    // Ateş edilmiyorken sekme indeksi yumuşakça sıfırlanır
-    if (!fireHeld || this.isReloading || (!weapon.infiniteAmmo && state.ammoInMag === 0)) {
-      this.recoilProgress = Math.max(0, this.recoilProgress - weapon.recoilRecoveryRate * dt);
+    // Ateş kesildiğinde (veya yarı-otomatik beklemede) sprey indeksi ve nişan sapması eksponansiyel sönümlenir
+    const isActivelySpraying =
+      fireHeld &&
+      weapon.fireMode === 'auto' &&
+      !this.isReloading &&
+      (weapon.infiniteAmmo || state.ammoInMag > 0);
+    const shouldRecover =
+      !isActivelySpraying &&
+      (this.isReloading ||
+        (!weapon.infiniteAmmo && state.ammoInMag === 0) ||
+        !fireHeld ||
+        this.timeSinceLastShot > RECOIL_CONFIG.recovery.idleGraceSeconds);
+
+    if (shouldRecover && dt > 0) {
+      this.applyExponentialRecovery(dt, weapon.recoilRecoveryRate);
     }
 
     const canTrigger =
@@ -290,27 +337,60 @@ export class WeaponSystem {
       if (weapon.infiniteAmmo) {
         const spreadRadians = computeDynamicSpread(weapon, movement, 0, 0);
         this.fireCooldown = 60 / weapon.rpm;
+        this.timeSinceLastShot = 0;
         shot = {
           weapon,
           recoil: weapon.recoilPattern[0] ?? { yaw: 0, pitch: 0 },
+          aimOffset: { yaw: 0, pitch: 0 },
           spreadRadians,
           shotIndex: 0,
+          sprayIndex: 0,
           ammoRemaining: 0,
           wasScoped: false,
+          crouching: movement.crouching,
         };
       } else if (state.ammoInMag > 0) {
-        const shotIndex = Math.floor(this.recoilProgress);
-        const patternIdx = Math.min(shotIndex, weapon.recoilPattern.length - 1);
-        const recoil = weapon.recoilPattern[patternIdx] ?? { yaw: 0, pitch: 0.008 };
+        const sprayIndex = Math.floor(this.recoilProgress);
+        const patternIdx = Math.min(sprayIndex, weapon.recoilPattern.length - 1);
+        const rawRecoil = weapon.recoilPattern[patternIdx] ?? { yaw: 0, pitch: 0.008 };
+        const crouchRecoilScale = movement.crouching
+          ? RECOIL_CONFIG.stance.crouchRecoilMultiplier
+          : 1.0;
+        const recoil: RecoilStep = {
+          yaw: rawRecoil.yaw * crouchRecoilScale,
+          pitch: rawRecoil.pitch * crouchRecoilScale,
+        };
+
         const wasScoped = this.scopeLevel > 0;
-        const spreadRadians = computeDynamicSpread(weapon, movement, shotIndex, this.scopeLevel);
+        const spreadRadians = computeDynamicSpread(weapon, movement, sprayIndex, this.scopeLevel);
+
+        // Gerçek mermi sapması: ilk 2 mermi nişangâha yakın kalır, seri devam ettikçe birikir
+        const dev = RECOIL_CONFIG.bulletDeviation;
+        const nextAimPitch = Math.min(
+          dev.maxAccumulatedPitch,
+          this.accumulatedAimPitch + recoil.pitch * dev.aimPitchWeight,
+        );
+        const nextAimYaw = Math.max(
+          -dev.maxAccumulatedYaw,
+          Math.min(dev.maxAccumulatedYaw, this.accumulatedAimYaw + recoil.yaw * dev.aimYawWeight),
+        );
+
+        // İlk atışta birikmiş sapma sıfırdan başlar, ikinci mermi çok küçük yükselir
+        const shotAimOffset: RecoilStep =
+          sprayIndex === 0
+            ? { yaw: recoil.yaw * 0.12, pitch: recoil.pitch * 0.15 }
+            : {
+                yaw: nextAimYaw * 0.65 + recoil.yaw * dev.stepYawWeight,
+                pitch: nextAimPitch * 0.65 + recoil.pitch * dev.stepPitchWeight,
+              };
+
+        this.accumulatedAimPitch = nextAimPitch;
+        this.accumulatedAimYaw = nextAimYaw;
 
         state.ammoInMag -= 1;
         this.fireCooldown = 60 / weapon.rpm;
-        this.recoilProgress = Math.min(
-          weapon.recoilPattern.length,
-          this.recoilProgress + 1,
-        );
+        this.timeSinceLastShot = 0;
+        this.recoilProgress = Math.min(weapon.recoilPattern.length, this.recoilProgress + 1);
 
         // Kurmalı keskin nişancı ateş edince dürbünden çıkar (kurma süresi sonunda tekrar açılabilir)
         if (weapon.scope?.unscopeAfterShot && this.scopeLevel > 0) {
@@ -320,10 +400,13 @@ export class WeaponSystem {
         shot = {
           weapon,
           recoil,
+          aimOffset: shotAimOffset,
           spreadRadians,
-          shotIndex,
+          shotIndex: sprayIndex,
+          sprayIndex,
           ammoRemaining: state.ammoInMag,
           wasScoped,
+          crouching: movement.crouching,
         };
 
         // Son mermi atıldıysa ve yedek mermi varsa otomatik şarjör başlat
@@ -353,9 +436,14 @@ export class WeaponSystem {
       this.isReloading && weapon.reloadDurationSeconds > 0
         ? Math.min(1, this.reloadElapsed / weapon.reloadDurationSeconds)
         : 0;
+
+    const spreadNorm = this.lastComputedSpread / Math.max(0.001, weapon.maxSpread);
+    const recoilNorm =
+      Math.hypot(this.accumulatedAimPitch, this.accumulatedAimYaw) /
+      Math.max(0.001, RECOIL_CONFIG.bulletDeviation.maxAccumulatedPitch);
     const crosshairSpreadFactor = isMelee
       ? 0.08
-      : Math.min(1, this.lastComputedSpread / Math.max(0.001, weapon.maxSpread));
+      : Math.min(1, spreadNorm + recoilNorm * RECOIL_CONFIG.crosshair.recoilVisualWeight);
 
     return {
       weaponId: weapon.id,
@@ -372,5 +460,33 @@ export class WeaponSystem {
       reloadProgress,
       crosshairSpreadFactor,
     };
+  }
+
+  private applyExponentialRecovery(dt: number, weaponRecoveryRate: number): void {
+    const rec = RECOIL_CONFIG.recovery;
+    const rateScale = Math.max(0.4, weaponRecoveryRate / 9.0);
+    const sprayDecay = Math.exp(-rec.exponentialSprayDecay * rateScale * dt);
+    const aimDecay = Math.exp(-rec.exponentialAimDecay * rateScale * dt);
+
+    this.recoilProgress *= sprayDecay;
+    if (this.recoilProgress < 0.01) {
+      this.recoilProgress = 0;
+    }
+
+    this.accumulatedAimPitch *= aimDecay;
+    this.accumulatedAimYaw *= aimDecay;
+    if (Math.abs(this.accumulatedAimPitch) < rec.zeroSnapEpsilon) {
+      this.accumulatedAimPitch = 0;
+    }
+    if (Math.abs(this.accumulatedAimYaw) < rec.zeroSnapEpsilon) {
+      this.accumulatedAimYaw = 0;
+    }
+  }
+
+  private resetRecoilState(): void {
+    this.recoilProgress = 0;
+    this.accumulatedAimPitch = 0;
+    this.accumulatedAimYaw = 0;
+    this.timeSinceLastShot = 1;
   }
 }
