@@ -96,12 +96,11 @@ export class DesertMapBuilder {
     this.mapData = mapData;
     this.materials = new MaterialLibrary(scene, mapData.groundSize);
 
-    // Sis yalnızca uzak mesafede hafifçe devreye girer (harita içi net, ufuk puslu)
+    // Ufka doğru çok hafif sıcak kum pusu (FOGMODE_EXP2 — avlu içi net, ufuk yumuşak)
     scene.clearColor = new Color4(0.56, 0.74, 0.93, 1);
-    scene.fogMode = Scene.FOGMODE_LINEAR;
-    scene.fogStart = 85;
-    scene.fogEnd = 330;
-    scene.fogColor = new Color3(0.91, 0.84, 0.72);
+    scene.fogMode = Scene.FOGMODE_EXP2;
+    scene.fogDensity = 0.0042;
+    scene.fogColor = new Color3(0.92, 0.85, 0.73);
 
     // CS2 tarzı temiz sinematik renk dengesi (ACES Tone Mapping)
     const imgProc = scene.imageProcessingConfiguration;
