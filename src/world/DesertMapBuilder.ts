@@ -85,6 +85,7 @@ export class DesertMapBuilder {
   private readonly shadowGenerator: ShadowGenerator;
   private envTexture: HDRCubeTexture | null = null;
   private pipeline: DefaultRenderingPipeline | null = null;
+  private desiredPostProcessing = true;
   private disposed = false;
 
   constructor(
@@ -190,6 +191,30 @@ export class DesertMapBuilder {
     return this.meshes.length + this.details.getMeshes().length;
   }
 
+  /**
+   * Güneş gölgelerini sahneyi yeniden yüklemeden açıp kapatır.
+   */
+  public setShadowsEnabled(enabled: boolean): void {
+    if (this.disposed) {
+      return;
+    }
+    this.sunLight.shadowEnabled = enabled;
+  }
+
+  /**
+   * Post-processing (FXAA + Bloom) efektini sahneyi yeniden yüklemeden açıp kapatır.
+   */
+  public setPostProcessingEnabled(enabled: boolean): void {
+    if (this.disposed) {
+      return;
+    }
+    this.desiredPostProcessing = enabled;
+    if (this.pipeline) {
+      this.pipeline.fxaaEnabled = enabled;
+      this.pipeline.bloomEnabled = enabled;
+    }
+  }
+
   public dispose(): void {
     if (this.disposed) {
       return;
@@ -231,8 +256,8 @@ export class DesertMapBuilder {
     try {
       const pipeline = new DefaultRenderingPipeline('desert-post-pipeline', true, scene, scene.cameras);
       pipeline.samples = 1;
-      pipeline.fxaaEnabled = true;
-      pipeline.bloomEnabled = true;
+      pipeline.fxaaEnabled = this.desiredPostProcessing;
+      pipeline.bloomEnabled = this.desiredPostProcessing;
       pipeline.bloomThreshold = 0.9;
       pipeline.bloomWeight = 0.14;
       pipeline.bloomKernel = 40;

@@ -7,6 +7,7 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { Scene } from '@babylonjs/core/scene';
+import { EffectDensityId } from '../settings/settingsStore';
 
 interface PooledMark {
   mesh: Mesh;
@@ -95,6 +96,7 @@ export class ImpactPool {
   private debrisCursor = 0;
   private tracerCursor = 0;
   private shellCursor = 0;
+  private effectDensity: EffectDensityId = 'high';
   private disposed = false;
 
   constructor(scene: Scene) {
@@ -247,10 +249,17 @@ export class ImpactPool {
   }
 
   /**
+   * Mermi izi, kovan ve çarpma parçacığı yoğunluğunu anlık ayarlar.
+   */
+  public setEffectDensity(density: EffectDensityId): void {
+    this.effectDensity = density;
+  }
+
+  /**
    * Namludan hedef noktaya kısa ömürlü CS2 mermi izi (tracer) fırlatır.
    */
   public spawnTracer(start: Vector3, end: Vector3, heavy: boolean = false): void {
-    if (this.disposed) {
+    if (this.disposed || (this.effectDensity === 'low' && !heavy)) {
       return;
     }
     const dist = Vector3.Distance(start, end);
@@ -286,7 +295,7 @@ export class ImpactPool {
     forward: Vector3,
     scale: number = 1.0,
   ): void {
-    if (this.disposed) {
+    if (this.disposed || this.effectDensity === 'low') {
       return;
     }
     const shell = this.shells[this.shellCursor];
@@ -351,7 +360,9 @@ export class ImpactPool {
     }
 
     // 2) Kıvılcım parçacıkları (hızlı saçılım + yerçekimi)
-    for (let i = 0; i < SPARKS_PER_IMPACT; i += 1) {
+    const sparkCount =
+      this.effectDensity === 'low' ? 2 : this.effectDensity === 'medium' ? 4 : SPARKS_PER_IMPACT;
+    for (let i = 0; i < sparkCount; i += 1) {
       const spark = this.sparks[this.sparkCursor];
       this.sparkCursor = (this.sparkCursor + 1) % SPARK_POOL_SIZE;
       if (!spark) {
@@ -387,7 +398,9 @@ export class ImpactPool {
     }
 
     // 3) Toz bulutu parçacıkları (genişleyerek yükselir ve solar)
-    for (let i = 0; i < DUST_PER_IMPACT; i += 1) {
+    const dustCount =
+      this.effectDensity === 'low' ? 1 : this.effectDensity === 'medium' ? 2 : DUST_PER_IMPACT;
+    for (let i = 0; i < dustCount; i += 1) {
       const puff = this.dustPuffs[this.dustCursor];
       this.dustCursor = (this.dustCursor + 1) % DUST_POOL_SIZE;
       if (!puff) {
@@ -421,7 +434,9 @@ export class ImpactPool {
     }
 
     // 4) 4-6 küçük koyu taş/kıymık parçacığı (kısa ömürlü, yerçekimli ve dönerek saçılır)
-    for (let i = 0; i < DEBRIS_PER_IMPACT; i += 1) {
+    const debrisCount =
+      this.effectDensity === 'low' ? 2 : this.effectDensity === 'medium' ? 3 : DEBRIS_PER_IMPACT;
+    for (let i = 0; i < debrisCount; i += 1) {
       const chunk = this.debrisChunks[this.debrisCursor];
       this.debrisCursor = (this.debrisCursor + 1) % DEBRIS_POOL_SIZE;
       if (!chunk) {

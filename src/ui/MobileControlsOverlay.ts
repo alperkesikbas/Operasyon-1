@@ -1,5 +1,6 @@
 import { WeaponSlot } from '../data/weapons';
 import { TouchControlElements } from '../input/TouchInputProvider';
+import { CrosshairSettings } from '../settings/settingsStore';
 import { RECOIL_CONFIG } from '../weapons/RecoilConfig';
 import { WeaponHudSnapshot } from '../weapons/WeaponSystem';
 import { MinimapRadar, resolveZoneLabel } from './MinimapRadar';
@@ -7,7 +8,12 @@ import { MinimapRadar, resolveZoneLabel } from './MinimapRadar';
 export interface MobileOverlayOptions {
   container?: HTMLElement;
   onToggleAudio?: () => boolean;
+  onToggleSettings?: () => void;
 }
+
+const SPEAKER_ON_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
+const SPEAKER_OFF_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
+const SETTINGS_GEAR_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
 
 function formatClock(totalSeconds: number): string {
   const clamped = Math.max(0, Math.floor(totalSeconds));
@@ -45,13 +51,21 @@ export class MobileControlsOverlay {
   private readonly scopeButtonEl: HTMLElement;
   private readonly reloadButtonEl: HTMLElement;
   private readonly audioToggleEl: HTMLButtonElement;
+  private readonly settingsToggleEl: HTMLButtonElement;
+  private readonly fpsBadgeEl: HTMLDivElement;
   private readonly slotButtonMap = new Map<WeaponSlot, HTMLElement>();
   private readonly onAudioClickBound: (e: Event) => void;
+  private readonly onSettingsClickBound: (e: Event) => void;
 
   private hitFeedbackTimer = 0;
   private roundTimerSeconds = 115; // 1:55 başlangıç sayacı
+  private baseCrosshairGapPx: number = RECOIL_CONFIG.crosshair.baseGapPx;
+  private dynamicCrosshair = true;
   private targetCrosshairGapPx: number = RECOIL_CONFIG.crosshair.baseGapPx;
   private currentCrosshairGapPx: number = RECOIL_CONFIG.crosshair.baseGapPx;
+  private showFps = false;
+  private smoothedFps = 60;
+  private fpsDisplayTimer = 0;
   private disposed = false;
 
   constructor(options: MobileOverlayOptions = {}) {
@@ -73,6 +87,8 @@ export class MobileControlsOverlay {
         <canvas id="minimap-canvas" width="112" height="112"></canvas>
       </div>
 
+      <div id="fps-badge" aria-label="Kare hızı">60 FPS</div>
+
       <div id="top-hud-bar" aria-label="Bölge ve süre bilgisi">
         <span id="hud-zone-name">MID</span>
         <span class="top-sep">|</span>
@@ -80,7 +96,8 @@ export class MobileControlsOverlay {
       </div>
 
       <div id="top-right-controls">
-        <button id="btn-audio-toggle" type="button" class="hud-icon-btn" aria-label="Sesi aç veya kapat" title="Ses Aç/Kapat">🔊</button>
+        <button id="btn-settings-toggle" type="button" class="hud-icon-btn" aria-label="Ayarlar (P)" title="Ayarlar (P)">${SETTINGS_GEAR_SVG}</button>
+        <button id="btn-audio-toggle" type="button" class="hud-icon-btn" aria-label="Sesi aç veya kapat" title="Ses Aç/Kapat">${SPEAKER_ON_SVG}</button>
       </div>
 
       <div id="weapon-slot-bar" aria-label="Silah slotları">
@@ -90,16 +107,17 @@ export class MobileControlsOverlay {
         <button id="btn-slot-4" type="button" class="slot-btn" data-slot="4"><span class="slot-num">4</span>BIÇAK</button>
       </div>
 
-      <div id="cs-crosshair" aria-hidden="true">
+      <div id="cs-crosshair" class="has-outline" aria-hidden="true">
         <span class="ch-line ch-top"></span>
         <span class="ch-line ch-bottom"></span>
         <span class="ch-line ch-left"></span>
         <span class="ch-line ch-right"></span>
+        <span class="ch-dot"></span>
       </div>
 
       <div id="hit-feedback" aria-live="polite"></div>
 
-      <div id="desktop-hint">Tıkla: Bakış Kilidi · Sol Tık: Ateş · Sağ Tık: Dürbün · R: Şarjör · F: İncele · 1-4 / Q: Silah · WASD · Shift: Sessiz Yürü · Ctrl: Çömel · Space: Zıpla</div>
+      <div id="desktop-hint">Tıkla: Bakış Kilidi · Sol Tık: Ateş · Sağ Tık: Dürbün · R: Şarjör · F: İncele · P: Ayarlar · 1-4 / Q: Silah · WASD · Shift: Sessiz Yürü · Ctrl: Çömel · Space: Zıpla</div>
 
       <div id="touch-look-zone" aria-label="Kamera sürükleme alanı"></div>
 
@@ -179,6 +197,8 @@ export class MobileControlsOverlay {
     this.ammoReserveEl = this.requireElement('weapon-ammo-reserve');
     this.reloadBarEl = this.requireElement('reload-bar');
     this.audioToggleEl = this.requireElement('btn-audio-toggle') as HTMLButtonElement;
+    this.settingsToggleEl = this.requireElement('btn-settings-toggle') as HTMLButtonElement;
+    this.fpsBadgeEl = this.requireElement('fps-badge') as HTMLDivElement;
 
     this.onAudioClickBound = (event: Event) => {
       event.preventDefault();
@@ -188,13 +208,57 @@ export class MobileControlsOverlay {
         this.setAudioMuted(muted);
       }
     };
+    this.onSettingsClickBound = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      options.onToggleSettings?.();
+    };
     this.audioToggleEl.addEventListener('pointerdown', this.onAudioClickBound);
+    this.settingsToggleEl.addEventListener('pointerdown', this.onSettingsClickBound);
   }
 
   public setAudioMuted(muted: boolean): void {
-    this.audioToggleEl.textContent = muted ? '🔇' : '🔊';
+    this.audioToggleEl.innerHTML = muted ? SPEAKER_OFF_SVG : SPEAKER_ON_SVG;
     this.audioToggleEl.classList.toggle('muted', muted);
     this.audioToggleEl.setAttribute('aria-pressed', String(muted));
+  }
+
+  public setSettingsOpen(open: boolean): void {
+    this.settingsToggleEl.classList.toggle('active', open);
+    this.settingsToggleEl.setAttribute('aria-expanded', String(open));
+  }
+
+  public applyCrosshairSettings(ch: Readonly<CrosshairSettings>): void {
+    this.baseCrosshairGapPx = ch.gap;
+    this.dynamicCrosshair = ch.dynamic;
+    this.crosshairEl.style.setProperty('--ch-color', ch.color);
+    this.crosshairEl.style.setProperty('--ch-length', `${ch.length}px`);
+    this.crosshairEl.style.setProperty('--ch-thickness', `${ch.thickness}px`);
+    this.crosshairEl.classList.toggle('has-dot', ch.centerDot);
+    this.crosshairEl.classList.toggle('has-outline', ch.outline);
+    if (!ch.dynamic) {
+      this.targetCrosshairGapPx = ch.gap;
+      this.currentCrosshairGapPx = ch.gap;
+      this.crosshairEl.style.setProperty('--ch-gap', `${ch.gap}px`);
+    }
+  }
+
+  public setShowFps(visible: boolean): void {
+    this.showFps = visible;
+    this.fpsBadgeEl.classList.toggle('visible', visible);
+  }
+
+  public updateFps(deltaSeconds: number): void {
+    if (!this.showFps || deltaSeconds <= 0.0001) {
+      return;
+    }
+    const instant = Math.min(240, 1 / deltaSeconds);
+    this.smoothedFps = this.smoothedFps * 0.88 + instant * 0.12;
+    this.fpsDisplayTimer += deltaSeconds;
+    if (this.fpsDisplayTimer >= 0.25) {
+      this.fpsDisplayTimer = 0;
+      this.fpsBadgeEl.textContent = `${Math.round(this.smoothedFps)} FPS`;
+    }
   }
 
   public setPointerLocked(locked: boolean): void {
@@ -212,9 +276,11 @@ export class MobileControlsOverlay {
     }
 
     const ch = RECOIL_CONFIG.crosshair;
-    this.targetCrosshairGapPx = ch.baseGapPx + snapshot.crosshairSpreadFactor * ch.maxExtraGapPx;
+    this.targetCrosshairGapPx = this.dynamicCrosshair
+      ? this.baseCrosshairGapPx + snapshot.crosshairSpreadFactor * ch.maxExtraGapPx
+      : this.baseCrosshairGapPx;
     // Ani atış/sıçrama genişlemeleri anında tepki verir, daralma yumuşakça toparlanır
-    if (this.targetCrosshairGapPx > this.currentCrosshairGapPx) {
+    if (this.targetCrosshairGapPx > this.currentCrosshairGapPx || !this.dynamicCrosshair) {
       this.currentCrosshairGapPx = this.targetCrosshairGapPx;
       this.crosshairEl.style.setProperty('--ch-gap', `${Math.round(this.currentCrosshairGapPx)}px`);
     }
@@ -307,6 +373,7 @@ export class MobileControlsOverlay {
     }
     this.disposed = true;
     this.audioToggleEl.removeEventListener('pointerdown', this.onAudioClickBound);
+    this.settingsToggleEl.removeEventListener('pointerdown', this.onSettingsClickBound);
     this.root.remove();
   }
 

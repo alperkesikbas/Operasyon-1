@@ -4,6 +4,7 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Scene } from '@babylonjs/core/scene';
 import { DEFAULT_PLAYER_CONFIG, PlayerConfig } from '../data/player.data';
 import { InputManager } from '../input/InputManager';
+import { ControlSettings } from '../settings/settingsStore';
 import { clampPitch, resolveMoveSpeed } from './PlayerState';
 
 export interface PlayerControllerOptions {
@@ -46,6 +47,10 @@ export class PlayerController {
   private lastLookDeltaY = 0;
   private weaponSpeedMultiplier = 1;
   private lookSensitivityMultiplier = 1;
+  private mouseSensitivityScale = 1;
+  private touchSensitivityScale = 1;
+  private invertY = false;
+  private baseFovRadians: number;
   private targetFovRadians: number;
   // Kısa kamera aim-punch yayı ve mikro FOV tepkisi
   private punchPitch = 0;
@@ -63,7 +68,8 @@ export class PlayerController {
     this.inputManager = options.inputManager;
     this.config = options.config ?? DEFAULT_PLAYER_CONFIG;
     this.isTouchDevice = options.isTouchDevice ?? false;
-    this.targetFovRadians = this.config.fovRadians;
+    this.baseFovRadians = this.config.fovRadians;
+    this.targetFovRadians = this.baseFovRadians;
 
     // Sahne genelinde çarpışmayı aç; dikey ivmeyi deltaTime ile yönettiğimiz için
     // scene.gravity yalnızca hafif zemin tutma değeri taşır (zıplamayı bastırmaz).
@@ -123,7 +129,18 @@ export class PlayerController {
   }
 
   public getDefaultFovRadians(): number {
-    return this.config.fovRadians;
+    return this.baseFovRadians;
+  }
+
+  /**
+   * Fare/dokunmatik hassasiyet, Invert Y ve güvenli FOV ayarlarını anlık uygular.
+   */
+  public applyControlSettings(settings: Readonly<ControlSettings>): void {
+    this.mouseSensitivityScale = Math.max(0.2, Math.min(3.0, settings.mouseSensitivity));
+    this.touchSensitivityScale = Math.max(0.3, Math.min(3.0, settings.touchSensitivity));
+    this.invertY = settings.invertY;
+    const clampedDeg = Math.max(50, Math.min(82, settings.fovDegrees));
+    this.baseFovRadians = (clampedDeg * Math.PI) / 180;
   }
 
   public update(deltaSeconds: number): void {
@@ -193,16 +210,17 @@ export class PlayerController {
 
     // 1. Kamera bakış dönüşü (yaw & sınırlı pitch)
     const baseLookSensitivity = this.isTouchDevice
-      ? this.config.touchLookSensitivity
-      : this.config.mouseSensitivity;
+      ? this.config.touchLookSensitivity * this.touchSensitivityScale
+      : this.config.mouseSensitivity * this.mouseSensitivityScale;
     const lookSensitivity = baseLookSensitivity * this.lookSensitivityMultiplier;
+    const ySign = this.invertY ? -1 : 1;
 
     this.lastLookDeltaX = input.lookDeltaX;
-    this.lastLookDeltaY = input.lookDeltaY;
+    this.lastLookDeltaY = input.lookDeltaY * ySign;
     if (input.lookDeltaX !== 0 || input.lookDeltaY !== 0) {
       this.camera.rotation.y += input.lookDeltaX * lookSensitivity;
       this.camera.rotation.x = clampPitch(
-        this.camera.rotation.x + input.lookDeltaY * lookSensitivity,
+        this.camera.rotation.x + input.lookDeltaY * ySign * lookSensitivity,
         this.config.maxPitchRadians,
       );
     }

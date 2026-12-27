@@ -25,7 +25,7 @@ export class EngineHost {
 
   private readonly canvas: HTMLCanvasElement;
   private readonly eventBus: EventBus;
-  private readonly maxPixelRatio: number;
+  private maxPixelRatio: number;
   private disposed = false;
 
   private readonly handleResizeBound: () => void;
@@ -119,6 +119,22 @@ export class EngineHost {
     return clampDevicePixelRatio(window.devicePixelRatio || 1, this.maxPixelRatio);
   }
 
+  /**
+   * Çözünürlük / DPR ölçeğini sahneyi yeniden yüklemeden anlık günceller.
+   */
+  public setResolutionScale(scale: number): void {
+    if (this.disposed || !Number.isFinite(scale)) {
+      return;
+    }
+    const clampedScale = Math.max(0.65, Math.min(2.0, scale));
+    this.maxPixelRatio = clampedScale;
+    const dpr = window.devicePixelRatio || 1;
+    // Scale 1.0 altıysa cihaz DPR'ından bağımsız doğrudan ölçek küçültülür (mobil performans)
+    const effective = clampedScale < 1 ? clampedScale : Math.min(dpr, clampedScale);
+    this.engine.setHardwareScalingLevel(1 / Math.max(0.5, effective));
+    this.engine.resize();
+  }
+
   public dispose(): void {
     if (this.disposed) {
       return;
@@ -138,6 +154,10 @@ export class EngineHost {
 
   private applyPixelRatioLimit(): void {
     const dpr = window.devicePixelRatio || 1;
+    if (this.maxPixelRatio < 1) {
+      this.engine.setHardwareScalingLevel(1 / Math.max(0.5, this.maxPixelRatio));
+      return;
+    }
     const scalingLevel = computeHardwareScalingLevel(dpr, this.maxPixelRatio);
     this.engine.setHardwareScalingLevel(scalingLevel);
   }

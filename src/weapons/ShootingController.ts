@@ -9,6 +9,7 @@ import {
 } from '../combat/TargetDummyManager';
 import { InputManager } from '../input/InputManager';
 import { PlayerController } from '../player/PlayerController';
+import { EffectDensityId } from '../settings/settingsStore';
 import { MobileControlsOverlay } from '../ui/MobileControlsOverlay';
 import { ImpactPool } from './ImpactPool';
 import { RECOIL_CONFIG } from './RecoilConfig';
@@ -55,6 +56,7 @@ export class ShootingController {
 
   private footstepTimer = 0.25;
   private pendingAwpShellDelay = -1;
+  private scopeSensitivityMultiplier = 1;
   private disposed = false;
 
   constructor(options: ShootingControllerOptions) {
@@ -180,6 +182,17 @@ export class ShootingController {
     this.overlay.update(deltaSeconds);
   }
 
+  public setScopeSensitivityMultiplier(multiplier: number): void {
+    this.scopeSensitivityMultiplier = Number.isFinite(multiplier)
+      ? Math.max(0.3, Math.min(2.0, multiplier))
+      : 1;
+    this.syncPlayerWeaponModifiers();
+  }
+
+  public setEffectDensity(density: EffectDensityId): void {
+    this.impacts.setEffectDensity(density);
+  }
+
   public dispose(): void {
     if (this.disposed) {
       return;
@@ -194,7 +207,12 @@ export class ShootingController {
     this.player.setTargetFovRadians(
       this.weaponSystem.getTargetFovRadians(this.player.getDefaultFovRadians()),
     );
-    this.player.setLookSensitivityMultiplier(this.weaponSystem.getLookSensitivityMultiplier());
+    const weaponLookMult = this.weaponSystem.getLookSensitivityMultiplier();
+    const effectiveLookMult =
+      this.weaponSystem.getScopeLevel() > 0
+        ? weaponLookMult * this.scopeSensitivityMultiplier
+        : weaponLookMult;
+    this.player.setLookSensitivityMultiplier(effectiveLookMult);
   }
 
   private updateFootsteps(

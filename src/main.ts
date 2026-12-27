@@ -7,7 +7,9 @@ import { InputManager } from './input/InputManager';
 import { KeyboardMouseProvider } from './input/KeyboardMouseProvider';
 import { TouchInputProvider } from './input/TouchInputProvider';
 import { PlayerController } from './player/PlayerController';
+import { GameSettings, SettingsStore } from './settings/settingsStore';
 import { MobileControlsOverlay } from './ui/MobileControlsOverlay';
+import { SettingsOverlay } from './ui/SettingsOverlay';
 import { ShootingController } from './weapons/ShootingController';
 import { DesertMapBuilder } from './world/DesertMapBuilder';
 
@@ -49,6 +51,8 @@ function bootstrap(): void {
   let dummies: TargetDummyManager | null = null;
   let audio: AudioManager | null = null;
   let controlsOverlay: MobileControlsOverlay | null = null;
+  let settingsOverlay: SettingsOverlay | null = null;
+  let unsubscribeSettings: (() => void) | null = null;
   let inputManager: InputManager | null = null;
   let player: PlayerController | null = null;
   let shooting: ShootingController | null = null;
@@ -57,6 +61,10 @@ function bootstrap(): void {
   const cleanup = (): void => {
     unsubscribeLoop?.();
     unsubscribeLoop = null;
+    unsubscribeSettings?.();
+    unsubscribeSettings = null;
+    settingsOverlay?.dispose();
+    settingsOverlay = null;
     shooting?.dispose();
     shooting = null;
     player?.dispose();
@@ -77,9 +85,13 @@ function bootstrap(): void {
   };
 
   try {
+    const isTouchDevice = detectTouchDevice();
+    const settingsStore = new SettingsStore({ isTouchDevice });
+
     host = new EngineHost({
       canvas: canvasElement,
       eventBus,
+      maxPixelRatio: settingsStore.get().graphics.resolutionScale,
     });
     desertMap = new DesertMapBuilder(host.scene, undefined, false);
     dummies = new TargetDummyManager(host.scene);
@@ -87,7 +99,14 @@ function bootstrap(): void {
 
     controlsOverlay = new MobileControlsOverlay({
       container: document.body,
-      onToggleAudio: () => audio?.toggleMute() ?? false,
+      onToggleAudio: () => {
+        const nextMuted = !settingsStore.get().audio.muted;
+        settingsStore.update({ audio: { muted: nextMuted } });
+        return nextMuted;
+      },
+      onToggleSettings: () => {
+        settingsOverlay?.toggle();
+      },
     });
 
     const keyboardMouse = new KeyboardMouseProvider({
@@ -102,7 +121,7 @@ function bootstrap(): void {
     player = new PlayerController({
       scene: host.scene,
       inputManager,
-      isTouchDevice: detectTouchDevice(),
+      isTouchDevice,
     });
 
     shooting = new ShootingController({
@@ -114,7 +133,49 @@ function bootstrap(): void {
       audio,
     });
 
+    let lastAppliedResolutionScale = -1;
+    const applyAllSettings = (settings: Readonly<GameSettings>): void => {
+      controlsOverlay?.applyCrosshairSettings(settings.crosshair);
+      controlsOverlay?.setShowFps(settings.graphics.showFps);
+      controlsOverlay?.setAudioMuted(settings.audio.muted);
+
+      player?.applyControlSettings(settings.controls);
+      shooting?.setScopeSensitivityMultiplier(settings.controls.scopeSensitivityMultiplier);
+      shooting?.setEffectDensity(settings.graphics.effectDensity);
+
+      desertMap?.setShadowsEnabled(settings.graphics.shadowsEnabled);
+      desertMap?.setPostProcessingEnabled(settings.graphics.postProcessingEnabled);
+      if (settings.graphics.resolutionScale !== lastAppliedResolutionScale) {
+        lastAppliedResolutionScale = settings.graphics.resolutionScale;
+        host?.setResolutionScale(settings.graphics.resolutionScale);
+      }
+
+      audio?.applyAudioSettings(settings.audio);
+    };
+
+    applyAllSettings(settingsStore.get());
+    unsubscribeSettings = settingsStore.subscribe(applyAllSettings);
+
+    settingsOverlay = new SettingsOverlay({
+      store: settingsStore,
+      container: document.body,
+      onOpenChange: (isOpen) => {
+        controlsOverlay?.setSettingsOpen(isOpen);
+        keyboardMouse.setPaused(isOpen);
+      },
+      onResume: () => {
+        if (!isTouchDevice) {
+          keyboardMouse.requestPointerLock();
+        }
+      },
+    });
+
     unsubscribeLoop = host.loop.subscribe((deltaSeconds) => {
+      controlsOverlay?.updateFps(deltaSeconds);
+      if (settingsOverlay?.isOpen()) {
+        inputManager?.endFrame();
+        return;
+      }
       player?.update(deltaSeconds);
       shooting?.update(deltaSeconds);
       inputManager?.endFrame();

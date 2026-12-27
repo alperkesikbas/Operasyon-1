@@ -27,6 +27,7 @@ export class KeyboardMouseProvider implements IInputProvider {
   private pendingInspect = false;
   private fireHeld = false;
   private pointerLocked = false;
+  private paused = false;
   private disposed = false;
 
   private readonly onKeyDownBound: (event: KeyboardEvent) => void;
@@ -44,6 +45,9 @@ export class KeyboardMouseProvider implements IInputProvider {
     this.onPointerLockChange = options.onPointerLockChange;
 
     this.onKeyDownBound = (event: KeyboardEvent) => {
+      if (this.paused) {
+        return;
+      }
       if (!event.repeat) {
         if (event.code === 'Space') {
           this.pendingJump = true;
@@ -71,7 +75,7 @@ export class KeyboardMouseProvider implements IInputProvider {
     };
 
     this.onMouseMoveBound = (event: MouseEvent) => {
-      if (!this.pointerLocked) {
+      if (this.paused || !this.pointerLocked) {
         return;
       }
       this.pendingLookX += event.movementX;
@@ -79,6 +83,9 @@ export class KeyboardMouseProvider implements IInputProvider {
     };
 
     this.onMouseDownBound = (event: MouseEvent) => {
+      if (this.paused) {
+        return;
+      }
       if (event.button === 0 && this.pointerLocked) {
         this.fireHeld = true;
       }
@@ -99,16 +106,10 @@ export class KeyboardMouseProvider implements IInputProvider {
     };
 
     this.onCanvasClickBound = () => {
-      if (this.disposed || this.pointerLocked) {
+      if (this.disposed || this.paused || this.pointerLocked) {
         return;
       }
-      if (typeof this.canvas.requestPointerLock === 'function') {
-        try {
-          this.canvas.requestPointerLock();
-        } catch {
-          // Pointer Lock kullanıcı etkileşimi gerektiren bazı ortamlarda reddedilebilir
-        }
-      }
+      this.requestPointerLock();
     };
 
     this.onPointerLockChangeBound = () => {
@@ -147,7 +148,47 @@ export class KeyboardMouseProvider implements IInputProvider {
     return this.pointerLocked;
   }
 
+  /**
+   * Ayarlar paneli açıkken kamera dönmesini, ateş etmeyi ve silah değişimini duraklatır.
+   */
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (paused) {
+      this.onWindowBlurBound();
+    }
+  }
+
+  public requestPointerLock(): void {
+    if (this.disposed || this.paused || this.pointerLocked) {
+      return;
+    }
+    if (typeof this.canvas.requestPointerLock === 'function') {
+      try {
+        this.canvas.requestPointerLock();
+      } catch {
+        // Pointer Lock kullanıcı etkileşimi gerektiren ortamlarda sessizce atlanır
+      }
+    }
+  }
+
   public sample(out: InputState): void {
+    if (this.paused) {
+      out.moveX = 0;
+      out.moveY = 0;
+      out.lookDeltaX = 0;
+      out.lookDeltaY = 0;
+      out.sprint = false;
+      out.walkSlow = false;
+      out.crouch = false;
+      out.jump = false;
+      out.fire = false;
+      out.reload = false;
+      out.weaponSlot = null;
+      out.previousWeapon = false;
+      out.scopeToggle = false;
+      out.inspect = false;
+      return;
+    }
     let moveX = 0;
     let moveY = 0;
 

@@ -1,4 +1,5 @@
 import { ScopeLevel, WeaponId } from '../data/weapons';
+import { AudioSettings } from '../settings/settingsStore';
 
 type WebkitAudioWindow = Window & {
   webkitAudioContext?: typeof AudioContext;
@@ -13,8 +14,13 @@ type WebkitAudioWindow = Window & {
 export class AudioManager {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private sfxGain: GainNode | null = null;
+  private movementGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
+  private masterVolume = 0.8;
+  private sfxVolume = 1.0;
+  private movementVolume = 0.85;
   private disposed = false;
 
   private readonly onUnlockBound: () => void;
@@ -37,9 +43,15 @@ export class AudioManager {
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.72, this.ctx.currentTime, 0.015);
-    }
+    this.syncGainNodes();
+  }
+
+  public applyAudioSettings(settings: Readonly<AudioSettings>): void {
+    this.muted = settings.muted;
+    this.masterVolume = Math.max(0, Math.min(1, settings.masterVolume));
+    this.sfxVolume = Math.max(0, Math.min(1, settings.sfxVolume));
+    this.movementVolume = Math.max(0, Math.min(1, settings.movementVolume));
+    this.syncGainNodes();
   }
 
   public toggleMute(): boolean {
@@ -169,7 +181,7 @@ export class AudioManager {
   }
 
   public playFootstep(): void {
-    const ready = this.preparePlayback();
+    const ready = this.preparePlayback('movement');
     if (!ready) {
       return;
     }
@@ -198,7 +210,24 @@ export class AudioManager {
       this.ctx = null;
     }
     this.masterGain = null;
+    this.sfxGain = null;
+    this.movementGain = null;
     this.noiseBuffer = null;
+  }
+
+  private syncGainNodes(): void {
+    if (!this.ctx || !this.masterGain) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const masterLevel = this.muted ? 0 : this.masterVolume * 0.9;
+    this.masterGain.gain.setTargetAtTime(masterLevel, now, 0.015);
+    if (this.sfxGain) {
+      this.sfxGain.gain.setTargetAtTime(this.sfxVolume, now, 0.015);
+    }
+    if (this.movementGain) {
+      this.movementGain.gain.setTargetAtTime(this.movementVolume, now, 0.015);
+    }
   }
 
   private ensureContext(): AudioContext | null {
@@ -215,8 +244,17 @@ export class AudioManager {
     try {
       this.ctx = new Ctor();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.72;
+      this.masterGain.gain.value = this.muted ? 0 : this.masterVolume * 0.9;
       this.masterGain.connect(this.ctx.destination);
+
+      this.sfxGain = this.ctx.createGain();
+      this.sfxGain.gain.value = this.sfxVolume;
+      this.sfxGain.connect(this.masterGain);
+
+      this.movementGain = this.ctx.createGain();
+      this.movementGain.gain.value = this.movementVolume;
+      this.movementGain.connect(this.masterGain);
+
       this.noiseBuffer = this.buildWhiteNoiseBuffer(this.ctx, 0.5);
       return this.ctx;
     } catch {
@@ -224,12 +262,15 @@ export class AudioManager {
     }
   }
 
-  private preparePlayback(): { ctx: AudioContext; out: GainNode; now: number } | null {
-    if (this.disposed || this.muted) {
+  private preparePlayback(
+    bus: 'sfx' | 'movement' = 'sfx',
+  ): { ctx: AudioContext; out: GainNode; now: number } | null {
+    if (this.disposed || this.muted || this.masterVolume <= 0.001) {
       return null;
     }
     const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain) {
+    const out = bus === 'movement' ? this.movementGain : this.sfxGain;
+    if (!ctx || !out) {
       return null;
     }
     if (ctx.state === 'suspended') {
@@ -237,7 +278,7 @@ export class AudioManager {
         // Kullanıcı etkileşimi bekleniyor
       });
     }
-    return { ctx, out: this.masterGain, now: ctx.currentTime };
+    return { ctx, out, now: ctx.currentTime };
   }
 
   private buildWhiteNoiseBuffer(ctx: AudioContext, durationSeconds: number): AudioBuffer {
