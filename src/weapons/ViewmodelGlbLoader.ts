@@ -87,10 +87,11 @@ export async function tryLoadOptionalGlb(
       }
       mesh.isPickable = false;
       mesh.checkCollisions = false;
+      mesh.receiveShadows = false;
 
-      // HDRI yansımalarının ithal edilen PBR metallerde doğru görünmesi için minimum ortam yoğunluğu
+      // HDRI yansımalarının ithal edilen PBR metallerde doğru görünmesi için dengeli ortam yoğunluğu
       if (mesh.material instanceof PBRMaterial) {
-        mesh.material.environmentIntensity = Math.max(mesh.material.environmentIntensity, 1.15);
+        mesh.material.environmentIntensity = Math.max(mesh.material.environmentIntensity, 0.72);
       }
     }
 
