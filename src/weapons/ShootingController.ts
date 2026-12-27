@@ -56,6 +56,10 @@ export class ShootingController {
 
   private footstepTimer = 0.25;
   private pendingAwpShellDelay = -1;
+  private pendingAwpBoltSoundDelay = -1;
+  private reloadInPlayed = false;
+  private wasGrounded = true;
+  private fireWasHeld = false;
   private scopeSensitivityMultiplier = 1;
   private disposed = false;
 
@@ -92,7 +96,13 @@ export class ShootingController {
       switched = this.weaponSystem.cycleWeapon();
     }
     if (switched) {
-      this.view.setActiveWeapon(this.weaponSystem.getActiveWeapon().id);
+      const nextWeaponId = this.weaponSystem.getActiveWeapon().id;
+      this.view.setActiveWeapon(nextWeaponId);
+      this.pendingAwpBoltSoundDelay = -1;
+      this.reloadInPlayed = false;
+      if (nextWeaponId === 'knife_tactical') {
+        this.audio.playKnifeDeploy();
+      }
     }
 
     // 1b. CS2 silah/bıçak inceleme animasyonu (F tuşu)
@@ -108,14 +118,33 @@ export class ShootingController {
       }
     }
 
-    // 3. Şarjör başlangıç sesini algıla ve silah mantığını güncelle
+    // 3. Şarjör başlangıç/takma ve boş tetik seslerini algıla, silah mantığını güncelle
     const wasReloading = this.weaponSystem.getHudSnapshot().isReloading;
     const movement = this.player.getMovementContext();
     const shot = this.weaponSystem.update(deltaSeconds, input.fire, input.reload, movement);
     const snapshot = this.weaponSystem.getHudSnapshot();
 
     if (!wasReloading && snapshot.isReloading) {
-      this.audio.playReload();
+      this.audio.playReloadOut();
+      this.reloadInPlayed = false;
+    } else if (snapshot.isReloading && !this.reloadInPlayed && snapshot.reloadProgress >= 0.62) {
+      this.audio.playReloadIn();
+      this.reloadInPlayed = true;
+    } else if (!snapshot.isReloading) {
+      this.reloadInPlayed = false;
+    }
+
+    const fireJustPressed = input.fire && !this.fireWasHeld;
+    this.fireWasHeld = input.fire;
+    if (
+      fireJustPressed &&
+      !shot &&
+      !snapshot.isMelee &&
+      !snapshot.isReloading &&
+      snapshot.ammoInMag === 0 &&
+      snapshot.reserveAmmo === 0
+    ) {
+      this.audio.playEmptyClick();
     }
 
     if (shot) {
@@ -125,8 +154,23 @@ export class ShootingController {
     // 4. Silaha ve dürbün durumuna göre oyuncu hızı, FOV ve bakış hassasiyeti
     this.syncPlayerWeaponModifiers();
 
-    // 5. Kumda ayak sesi (çömelince veya Shift ile sessiz yürürken sessiz — CS2 kuralı)
+    // 5. Kumda ayak sesi + zıplama / iniş geçiş sesleri
+    if (this.wasGrounded && !movement.grounded && input.jump) {
+      this.audio.playJump();
+    } else if (!this.wasGrounded && movement.grounded) {
+      this.audio.playLand();
+    }
+    this.wasGrounded = movement.grounded;
     this.updateFootsteps(deltaSeconds, movement);
+
+    // 5a. AWP sürgü çekme-bırakma sesi (atış gecikmesine senkron)
+    if (this.pendingAwpBoltSoundDelay > 0) {
+      this.pendingAwpBoltSoundDelay -= deltaSeconds;
+      if (this.pendingAwpBoltSoundDelay <= 0) {
+        this.pendingAwpBoltSoundDelay = -1;
+        this.audio.playAwpBolt();
+      }
+    }
 
     // 5b. AWP sürgü çekme anında gecikmeli büyük pirinç kovan çıkışı
     if (this.pendingAwpShellDelay > 0) {
@@ -304,7 +348,8 @@ export class ShootingController {
       }
 
       if (shot.weapon.id === 'sniper_awp') {
-        // AWP kovanı sürgü geri çekilirken fırlar
+        // AWP sürgü sesi ve kovan çıkışı atış gecikmesine senkron çalışır
+        this.pendingAwpBoltSoundDelay = RECOIL_CONFIG.awpBoltCycle.delaySeconds;
         this.pendingAwpShellDelay = RECOIL_CONFIG.awpBoltCycle.delaySeconds + 0.24;
       } else {
         const shellScale = shot.weapon.id === 'pistol_9mm' ? 0.78 : 1.0;
@@ -360,14 +405,22 @@ export class ShootingController {
       const outcome = this.dummies.applyDamage(dummyMeta.dummyId, dummyMeta.hitZone, damage);
       if (outcome) {
         const isHeadshot = outcome.hitZone === 'head';
-        this.audio.playHit(isHeadshot);
+        if (shot.weapon.fireMode === 'melee') {
+          this.audio.playKnifeHit();
+          if (isHeadshot) {
+            this.audio.playHit(true);
+          }
+        } else {
+          this.audio.playHit(isHeadshot);
+        }
         this.impacts.spawnBloodHit(pick.pickedPoint, normal, isHeadshot);
         this.overlay.showHitFeedback(outcome.damage, isHeadshot, outcome.eliminated);
       }
       return;
     }
 
-    // Yakın dövüş bıçağı duvarlara mermi deliği bırakmaz
+    // Yakın dövüş bıçağı duvarlara mermi deliği bırakmaz ama temas sesi verir
+    this.audio.playWallImpact();
     if (shot.weapon.fireMode !== 'melee') {
       this.impacts.spawnImpact(pick.pickedPoint, normal);
     }

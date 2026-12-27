@@ -1,3 +1,4 @@
+import { AudioSourceMode, sanitizeAudioSourceMode } from '../audio/AudioManifest';
 import {
   OrientationHudLayout,
   OrientationMode,
@@ -7,6 +8,8 @@ import {
   sanitizeOrientationLayout,
   sanitizeTouchHudLayout,
 } from './hudLayout';
+
+export type { AudioSourceMode };
 
 export type GraphicsPresetId = 'mobile' | 'medium' | 'high';
 export type EffectDensityId = 'low' | 'medium' | 'high';
@@ -68,6 +71,7 @@ export interface AudioSettings {
   masterVolume: number;
   sfxVolume: number;
   movementVolume: number;
+  sourceMode: AudioSourceMode;
 }
 
 /**
@@ -262,6 +266,7 @@ export function createDefaultSettings(isTouchDevice: boolean = false): GameSetti
       masterVolume: 0.8,
       sfxVolume: 1.0,
       movementVolume: 0.85,
+      sourceMode: 'auto',
     },
     hudLayout: createDefaultTouchHudLayout(),
   };
@@ -379,6 +384,7 @@ export function sanitizeSettings(
         SETTINGS_LIMITS.audio.movementVolume,
         base.audio.movementVolume,
       ),
+      sourceMode: sanitizeAudioSourceMode(rawAudio.sourceMode, base.audio.sourceMode),
     },
     hudLayout: sanitizeTouchHudLayout(raw.hudLayout, base.hudLayout),
   };

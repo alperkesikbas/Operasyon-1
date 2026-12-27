@@ -61,6 +61,7 @@ function bootstrap(): void {
   let inputManager: InputManager | null = null;
   let gyroController: GyroController | null = null;
   let unsubscribeGyroStatus: (() => void) | null = null;
+  let unsubscribeAudioStatus: (() => void) | null = null;
   let player: PlayerController | null = null;
   let shooting: ShootingController | null = null;
   let unsubscribeLoop: (() => void) | null = null;
@@ -72,6 +73,8 @@ function bootstrap(): void {
     unsubscribeSettings = null;
     unsubscribeGyroStatus?.();
     unsubscribeGyroStatus = null;
+    unsubscribeAudioStatus?.();
+    unsubscribeAudioStatus = null;
     gyroController?.dispose();
     gyroController = null;
     hudLayoutEditor?.dispose();
@@ -234,10 +237,17 @@ function bootstrap(): void {
       onRequestGyroPermission: () => {
         return gyroController ? gyroController.requestPermissionAndActivate() : 'unsupported';
       },
+      onTestAudio: (weapon) => {
+        audio?.playTestSound(weapon ?? 'ak47');
+      },
     });
-    settingsOverlay.setGyroStatus(gyroController.getStatus());
-    unsubscribeGyroStatus = gyroController.subscribeStatus((status) => {
-      settingsOverlay?.setGyroStatus(status);
+    settingsOverlay.setGyroDiagnostics(gyroController.getDiagnostics());
+    unsubscribeGyroStatus = gyroController.subscribeDiagnostics((diag) => {
+      settingsOverlay?.setGyroDiagnostics(diag);
+    });
+    settingsOverlay.setAudioStatus(audio.getSourceStatusSummary());
+    unsubscribeAudioStatus = audio.subscribeStatus((summary) => {
+      settingsOverlay?.setAudioStatus(summary);
     });
 
     unsubscribeLoop = host.loop.subscribe((deltaSeconds) => {

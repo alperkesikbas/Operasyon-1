@@ -1,5 +1,11 @@
-import { GYRO_STATUS_LABELS, GyroStatus } from '../input/GyroController';
+import { AudioStatusSummary, formatAudioStatusText } from '../audio/AudioManifest';
 import {
+  GYRO_STATUS_LABELS,
+  GyroDiagnostics,
+  GyroStatus,
+} from '../input/GyroController';
+import {
+  AudioSourceMode,
   CROSSHAIR_COLOR_PRESETS,
   EffectDensityId,
   GameSettings,
@@ -16,6 +22,7 @@ export interface SettingsOverlayOptions {
   onResume?: () => void;
   onOpenHudEditor?: () => void;
   onRequestGyroPermission?: () => Promise<GyroStatus> | GyroStatus;
+  onTestAudio?: (weapon?: 'ak47' | 'awp') => void;
 }
 
 type SettingsTabId = 'crosshair' | 'controls' | 'graphics' | 'audio';
@@ -23,6 +30,7 @@ type SettingsTabId = 'crosshair' | 'controls' | 'graphics' | 'audio';
 const CLOSE_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
 const RESET_SVG = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>`;
 const HUD_LAYOUT_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><circle cx="17.5" cy="17.5" r="3.5"/></svg>`;
+const TEST_AUDIO_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
 const GEAR_SMALL_SVG = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
 
 /**
@@ -35,9 +43,12 @@ export class SettingsOverlay {
   private readonly onResume?: () => void;
   private readonly onOpenHudEditor?: () => void;
   private readonly onRequestGyroPermission?: () => Promise<GyroStatus> | GyroStatus;
+  private readonly onTestAudio?: (weapon?: 'ak47' | 'awp') => void;
   private readonly backdrop: HTMLDivElement;
   private readonly previewCrosshairEl: HTMLElement;
   private readonly gyroStatusBadgeEl: HTMLElement;
+  private readonly gyroDiagHintEl: HTMLElement;
+  private readonly audioStatusBadgeEl: HTMLElement;
   private readonly unsubscribeStore: () => void;
   private readonly onKeyDownBound: (event: KeyboardEvent) => void;
 
@@ -51,6 +62,7 @@ export class SettingsOverlay {
     this.onResume = options.onResume;
     this.onOpenHudEditor = options.onOpenHudEditor;
     this.onRequestGyroPermission = options.onRequestGyroPermission;
+    this.onTestAudio = options.onTestAudio;
 
     const container = options.container ?? document.body;
     const L = SETTINGS_LIMITS;
@@ -189,6 +201,7 @@ export class SettingsOverlay {
               <button id="settings-btn-gyro-activate" type="button" class="settings-action-card">
                 <span>Jiroskopu Aktifleştir / İzin Ver</span>
               </button>
+              <p id="gyro-diag-hint" class="settings-diag-hint">Jiroskop kapalı.</p>
             </div>
           </section>
 
@@ -245,6 +258,33 @@ export class SettingsOverlay {
               <div class="settings-label"><span>Hareket &amp; Çevre</span><strong id="val-audio-move">85%</strong></div>
               <input id="set-audio-move" type="range" min="${L.audio.movementVolume.min}" max="${L.audio.movementVolume.max}" step="${L.audio.movementVolume.step}" />
             </div>
+
+            <div class="settings-subsection">
+              <div class="settings-subhead">
+                <span>HİBRİT SES MOTORU</span>
+                <span id="audio-status-badge" class="audio-status-badge">0 gerçek kayıt · 16 sentez</span>
+              </div>
+
+              <div class="settings-row">
+                <div class="settings-label"><span>Ses Kaynağı</span></div>
+                <div class="settings-seg-group">
+                  <button type="button" class="seg-btn" data-audio-source="auto">Otomatik</button>
+                  <button type="button" class="seg-btn" data-audio-source="real">Gerçek Kayıt</button>
+                  <button type="button" class="seg-btn" data-audio-source="synth">Sentez</button>
+                </div>
+              </div>
+
+              <div class="settings-toggles-inline">
+                <button id="settings-btn-test-ak" type="button" class="settings-action-card">
+                  ${TEST_AUDIO_SVG}
+                  <span>Test: AK-47M</span>
+                </button>
+                <button id="settings-btn-test-awp" type="button" class="settings-action-card">
+                  ${TEST_AUDIO_SVG}
+                  <span>Test: AWP</span>
+                </button>
+              </div>
+            </div>
           </section>
         </div>
 
@@ -258,6 +298,8 @@ export class SettingsOverlay {
     container.appendChild(this.backdrop);
     this.previewCrosshairEl = this.requireElement('settings-ch-preview');
     this.gyroStatusBadgeEl = this.requireElement('gyro-status-badge');
+    this.gyroDiagHintEl = this.requireElement('gyro-diag-hint');
+    this.audioStatusBadgeEl = this.requireElement('audio-status-badge');
 
     this.bindEvents();
     this.syncFromSettings(this.store.get());
@@ -308,6 +350,48 @@ export class SettingsOverlay {
   public setGyroStatus(status: GyroStatus): void {
     this.gyroStatusBadgeEl.textContent = GYRO_STATUS_LABELS[status];
     this.gyroStatusBadgeEl.className = `gyro-status-badge status-${status}`;
+  }
+
+  public setGyroDiagnostics(diag: GyroDiagnostics): void {
+    this.setGyroStatus(diag.status);
+    if (diag.status === 'active') {
+      if (diag.receivingData) {
+        const sourceLabel =
+          diag.source === 'devicemotion'
+            ? 'DeviceMotion'
+            : diag.source === 'gyroscope_api'
+              ? 'Gyroscope API'
+              : 'DeviceOrientation (3B)';
+        this.gyroDiagHintEl.textContent = `Sensör akışı doğrulanıyor: ${sourceLabel} aktif.`;
+      } else {
+        this.gyroDiagHintEl.textContent =
+          'Aktif — sensör akışını görmek için telefonu hafifçe hareket ettirin.';
+      }
+      return;
+    }
+    if (diag.status === 'https_required') {
+      this.gyroDiagHintEl.textContent =
+        'Yerel ağ http:// bağlantısında tarayıcı jiroskopu engeller; HTTPS adresinden açın.';
+      return;
+    }
+    if (diag.status === 'needs_permission') {
+      this.gyroDiagHintEl.textContent =
+        'Sensör izni gerekiyor — yukarıdaki "Jiroskopu Aktifleştir / İzin Ver" butonuna dokunun.';
+      return;
+    }
+    if (diag.status === 'unsupported') {
+      this.gyroDiagHintEl.textContent =
+        'Bu cihazda veya tarayıcıda jiroskop sensörü algılanamadı.';
+      return;
+    }
+    this.gyroDiagHintEl.textContent =
+      'Jiroskop kapalı. Kullanmak için Her Zaman veya Sadece Dürbün seçin.';
+  }
+
+  public setAudioStatus(summary: AudioStatusSummary): void {
+    this.audioStatusBadgeEl.textContent = formatAudioStatusText(summary);
+    this.audioStatusBadgeEl.className =
+      summary.realCount > 0 ? 'audio-status-badge has-real' : 'audio-status-badge synth-only';
   }
 
   public dispose(): void {
@@ -395,6 +479,9 @@ export class SettingsOverlay {
         const mode = btn.dataset.gyroMode as GyroMode | undefined;
         if (mode) {
           this.store.update({ gyro: { mode } });
+          if (mode !== 'off') {
+            this.triggerGyroPermissionRequest();
+          }
         }
       });
     });
@@ -407,12 +494,7 @@ export class SettingsOverlay {
       if (this.store.get().gyro.mode === 'off') {
         this.store.update({ gyro: { mode: 'always' } });
       }
-      const res = this.onRequestGyroPermission?.();
-      if (res && typeof (res as Promise<GyroStatus>).then === 'function') {
-        (res as Promise<GyroStatus>).then((status) => this.setGyroStatus(status)).catch(() => {});
-      } else if (typeof res === 'string') {
-        this.setGyroStatus(res);
-      }
+      this.triggerGyroPermissionRequest();
     });
 
     // Grafik ön ayarları ve tekil ayarlar
@@ -449,6 +531,29 @@ export class SettingsOverlay {
     this.bindRange('set-audio-master', (v) => this.store.update({ audio: { masterVolume: v } }));
     this.bindRange('set-audio-sfx', (v) => this.store.update({ audio: { sfxVolume: v } }));
     this.bindRange('set-audio-move', (v) => this.store.update({ audio: { movementVolume: v } }));
+    this.backdrop.querySelectorAll<HTMLButtonElement>('[data-audio-source]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sourceMode = btn.dataset.audioSource as AudioSourceMode | undefined;
+        if (sourceMode) {
+          this.store.update({ audio: { sourceMode } });
+        }
+      });
+    });
+    this.requireElement('settings-btn-test-ak').addEventListener('click', () => {
+      this.onTestAudio?.('ak47');
+    });
+    this.requireElement('settings-btn-test-awp').addEventListener('click', () => {
+      this.onTestAudio?.('awp');
+    });
+  }
+
+  private triggerGyroPermissionRequest(): void {
+    const res = this.onRequestGyroPermission?.();
+    if (res && typeof (res as Promise<GyroStatus>).then === 'function') {
+      (res as Promise<GyroStatus>).then((status) => this.setGyroStatus(status)).catch(() => {});
+    } else if (typeof res === 'string') {
+      this.setGyroStatus(res);
+    }
   }
 
   private selectTab(tab: SettingsTabId): void {
@@ -547,6 +652,9 @@ export class SettingsOverlay {
 
     // 4) Ses
     this.requireInput('set-audio-muted').checked = s.audio.muted;
+    this.backdrop.querySelectorAll<HTMLElement>('[data-audio-source]').forEach((el) => {
+      el.classList.toggle('active', el.dataset.audioSource === s.audio.sourceMode);
+    });
     this.setRangeValue(
       'set-audio-master',
       'val-audio-master',

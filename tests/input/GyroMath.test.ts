@@ -3,6 +3,8 @@ import {
   DEFAULT_GYRO_FILTER,
   DEG_TO_RAD,
   GyroFilterState,
+  computeQuaternionLocalDeltaDeg,
+  deviceOrientationToQuaternion,
   filterGyroDelta,
   mapOrientationDeltaToCameraDelta,
   mapRotationRateToCameraDelta,
@@ -47,7 +49,7 @@ describe('GyroMath — Eksen Dönüşü (0/90/270), Deadzone, Clamp ve Invert', 
 
     // Deadzone altındaki mikro titreşim sıfırlanır
     const tremor = filterGyroDelta(
-      { yawRad: 0.0002, pitchRad: -0.0003 },
+      { yawRad: 0.00005, pitchRad: -0.00008 },
       state,
       DEFAULT_GYRO_FILTER,
     );
@@ -100,5 +102,32 @@ describe('GyroMath — Eksen Dönüşü (0/90/270), Deadzone, Clamp ve Invert', 
     expect(sanitized.gyro.adsMultiplier).toBe(SETTINGS_LIMITS.gyro.adsMultiplier.min);
     expect(sanitized.gyro.invertX).toBe(true);
     expect(sanitized.gyro.invertY).toBe(false);
+  });
+
+  it('yatay elde eğik tutuşta alpha (Z ekseni) + yerçekimi ile doğru yaw üretir (Android ve iOS uyumlu)', () => {
+    // 90° yatayda telefon 45° eğik tutulurken sağa 60 deg/s dönüş: beta = -42.426, alpha = -42.426
+    const rate = -60 * Math.SQRT1_2;
+    const androidGravity = { x: 6.93, y: 0, z: 6.93 };
+    const iosGravity = { x: -6.93, y: 0, z: -6.93 };
+
+    const androidDelta = mapRotationRateToCameraDelta(rate, 0, 0.1, 90, rate, androidGravity);
+    const iosDelta = mapRotationRateToCameraDelta(rate, 0, 0.1, 90, rate, iosGravity);
+
+    expect(androidDelta.yawRad).toBeCloseTo(6 * DEG_TO_RAD, 5);
+    expect(iosDelta.yawRad).toBeCloseTo(6 * DEG_TO_RAD, 5);
+
+    // Telefon masada düz yatarken (gX=0, gZ=+9.81) yatay dönüş tamamen alpha'dan gelir
+    const flatDelta = mapRotationRateToCameraDelta(0, 0, 0.1, 90, -50, { x: 0, y: 0, z: 9.81 });
+    expect(flatDelta.yawRad).toBeCloseTo(5 * DEG_TO_RAD, 5);
+  });
+
+  it('DeviceOrientation kuaterniyon farkı yatay dik tutuşta (±90° gamma) gimbal-lock sıçraması yapmaz', () => {
+    // Yatay dik tutuşta gamma -88° -> -92° geçerken W3C tarayıcılar gamma'yı +88°'ye sarıp alpha/beta'yı 180° çevirir
+    const q1 = deviceOrientationToQuaternion(10, 0, -88);
+    const q2 = deviceOrientationToQuaternion(190, 180, 88);
+    const delta = computeQuaternionLocalDeltaDeg(q1, q2);
+    // Toplam açısal değişim tam ~4° civarında yumuşak bir adım olmalı, asla 180° sıçramamalı
+    expect(Math.abs(delta.dGammaDeg)).toBeCloseTo(4, 3);
+    expect(Math.hypot(delta.dBetaDeg, delta.dGammaDeg, delta.dAlphaDeg)).toBeLessThan(4.5);
   });
 });
