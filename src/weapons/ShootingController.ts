@@ -353,6 +353,7 @@ export class ShootingController {
       return;
     }
 
+    const normal = pick.getNormal(true) ?? this.fallbackNormal;
     const dummyMeta = extractTargetDummyMetadata(pick.pickedMesh.metadata);
     if (dummyMeta) {
       const damage = calculateShotDamage(shot.weapon, dummyMeta.hitZone, pick.distance);
@@ -360,13 +361,14 @@ export class ShootingController {
       if (outcome) {
         const isHeadshot = outcome.hitZone === 'head';
         this.audio.playHit(isHeadshot);
+        this.impacts.spawnBloodHit(pick.pickedPoint, normal, isHeadshot);
         this.overlay.showHitFeedback(outcome.damage, isHeadshot, outcome.eliminated);
       }
+      return;
     }
 
     // Yakın dövüş bıçağı duvarlara mermi deliği bırakmaz
     if (shot.weapon.fireMode !== 'melee') {
-      const normal = pick.getNormal(true) ?? this.fallbackNormal;
       this.impacts.spawnImpact(pick.pickedPoint, normal);
     }
   }

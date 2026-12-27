@@ -115,7 +115,12 @@ export class MobileControlsOverlay {
         <span class="ch-dot"></span>
       </div>
 
-      <div id="hit-feedback" aria-live="polite"></div>
+      <div id="hit-feedback" aria-hidden="true">
+        <span class="hs-tick hs-tl"></span>
+        <span class="hs-tick hs-tr"></span>
+        <span class="hs-tick hs-bl"></span>
+        <span class="hs-tick hs-br"></span>
+      </div>
 
       <div id="desktop-hint">Tıkla: Bakış Kilidi · Sol Tık: Ateş · Sağ Tık: Dürbün · R: Şarjör · F: İncele · P: Ayarlar · 1-4 / Q: Silah · WASD · Shift: Sessiz Yürü · Ctrl: Çömel · Space: Zıpla</div>
 
@@ -342,13 +347,15 @@ export class MobileControlsOverlay {
     this.timerEl.textContent = formatClock(this.roundTimerSeconds);
   }
 
-  public showHitFeedback(damage: number, isHeadshot: boolean, eliminated: boolean): void {
-    const prefix = isHeadshot ? 'HEADSHOT! ' : '';
-    const suffix = eliminated ? ' · HEDEF DÜŞTÜ' : '';
-    this.hitFeedbackEl.textContent = `${prefix}-${damage}${suffix}`;
-    this.hitFeedbackEl.classList.toggle('headshot', isHeadshot);
+  public showHitFeedback(_damage: number, isHeadshot: boolean, _eliminated: boolean): void {
+    // Hasar yazısı gösterilmez; yalnızca kafa vuruşunda (HS) kısa ve sade bir nişangâh tepkisi yanıp söner
+    if (!isHeadshot) {
+      return;
+    }
+    this.hitFeedbackEl.classList.remove('visible');
+    void this.hitFeedbackEl.offsetWidth;
     this.hitFeedbackEl.classList.add('visible');
-    this.hitFeedbackTimer = isHeadshot ? 0.95 : 0.65;
+    this.hitFeedbackTimer = 0.22;
   }
 
   public update(deltaSeconds: number): void {

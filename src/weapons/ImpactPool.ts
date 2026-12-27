@@ -64,6 +64,10 @@ const TRACER_POOL_SIZE = 10;
 const SHELL_POOL_SIZE = 18;
 const SHELL_GRAVITY = -11.8;
 
+const BLOOD_PUFF_POOL_SIZE = 24;
+const BLOOD_DROP_POOL_SIZE = 36;
+const BLOOD_DROP_GRAVITY = -13.2;
+
 /**
  * Duvar ve siperlerde solan mermi izi (decal) + çarpma anında çoklu toz ve kıvılcım
  * parçacıkları için mobil dostu nesne havuzu (Object Pool).
@@ -75,6 +79,8 @@ export class ImpactPool {
   private readonly debrisChunks: PooledDebris[] = [];
   private readonly tracers: PooledTracer[] = [];
   private readonly shells: PooledShell[] = [];
+  private readonly bloodPuffs: PooledParticle[] = [];
+  private readonly bloodDrops: PooledParticle[] = [];
 
   private readonly markMaterial: StandardMaterial;
   private readonly sparkMaterial: StandardMaterial;
@@ -82,6 +88,8 @@ export class ImpactPool {
   private readonly debrisMaterial: StandardMaterial;
   private readonly tracerMaterial: StandardMaterial;
   private readonly shellMaterial: StandardMaterial;
+  private readonly bloodPuffMaterial: StandardMaterial;
+  private readonly bloodDropMaterial: StandardMaterial;
   private readonly textures: DynamicTexture[] = [];
 
   private readonly offsetVec = new Vector3();
@@ -96,6 +104,8 @@ export class ImpactPool {
   private debrisCursor = 0;
   private tracerCursor = 0;
   private shellCursor = 0;
+  private bloodPuffCursor = 0;
+  private bloodDropCursor = 0;
   private effectDensity: EffectDensityId = 'high';
   private disposed = false;
 
@@ -143,6 +153,21 @@ export class ImpactPool {
     this.shellMaterial.specularColor = new Color3(1.0, 0.88, 0.5);
     this.shellMaterial.emissiveColor = new Color3(0.18, 0.13, 0.04);
     this.shellMaterial.specularPower = 48;
+
+    // 7) Hafif, şık koyu kızıl kan buharı ve damlacık malzemeleri (CS2 tarzı)
+    const bloodMistTex = this.createBloodMistTexture(scene);
+    this.bloodPuffMaterial = new StandardMaterial('mat-blood-mist', scene);
+    this.bloodPuffMaterial.diffuseTexture = bloodMistTex;
+    this.bloodPuffMaterial.useAlphaFromDiffuseTexture = true;
+    this.bloodPuffMaterial.emissiveColor = new Color3(0.28, 0.02, 0.02);
+    this.bloodPuffMaterial.specularColor = Color3.Black();
+    this.bloodPuffMaterial.backFaceCulling = false;
+
+    this.bloodDropMaterial = new StandardMaterial('mat-blood-drop', scene);
+    this.bloodDropMaterial.diffuseColor = new Color3(0.46, 0.03, 0.03);
+    this.bloodDropMaterial.emissiveColor = new Color3(0.22, 0.015, 0.015);
+    this.bloodDropMaterial.specularColor = new Color3(0.35, 0.08, 0.08);
+    this.bloodDropMaterial.specularPower = 32;
 
     for (let i = 0; i < MARK_POOL_SIZE; i += 1) {
       const mesh = MeshBuilder.CreatePlane(`bullet-mark-${i}`, { size: 0.13 }, scene);
@@ -245,6 +270,178 @@ export class ImpactPool {
         spinY: 0,
         spinZ: 0,
       });
+    }
+
+    for (let i = 0; i < BLOOD_PUFF_POOL_SIZE; i += 1) {
+      const mesh = MeshBuilder.CreatePlane(`blood-mist-${i}`, { size: 0.24 }, scene);
+      mesh.billboardMode = Mesh.BILLBOARDMODE_ALL;
+      mesh.material = this.bloodPuffMaterial;
+      mesh.isPickable = false;
+      mesh.checkCollisions = false;
+      mesh.isVisible = false;
+      this.bloodPuffs.push({
+        mesh,
+        velocity: new Vector3(),
+        remainingSeconds: 0,
+        lifetimeSeconds: 0.34,
+        startScale: 0.4,
+        endScale: 1.5,
+      });
+    }
+
+    for (let i = 0; i < BLOOD_DROP_POOL_SIZE; i += 1) {
+      const mesh = MeshBuilder.CreateBox(
+        `blood-drop-${i}`,
+        { width: 0.016, height: 0.016, depth: 0.055 },
+        scene,
+      );
+      mesh.material = this.bloodDropMaterial;
+      mesh.isPickable = false;
+      mesh.checkCollisions = false;
+      mesh.isVisible = false;
+      this.bloodDrops.push({
+        mesh,
+        velocity: new Vector3(),
+        remainingSeconds: 0,
+        lifetimeSeconds: 0.26,
+        startScale: 0.9,
+        endScale: 0.25,
+      });
+    }
+  }
+
+  /**
+   * Hedef vuruşunda hafif ve şık CS2 kan buharı + ince damlacıklar üretir.
+   * Kafa vuruşunda (headshot) daha belirgin sıçrama + kısa "dink" kask kıvılcımı eklenir.
+   */
+  public spawnBloodHit(point: Vector3, normal: Vector3, isHeadshot: boolean): void {
+    if (this.disposed) {
+      return;
+    }
+
+    if (Math.abs(normal.y) < 0.92) {
+      Vector3.CrossToRef(normal, Vector3.UpReadOnly, this.tangentA);
+    } else {
+      Vector3.CrossToRef(normal, Vector3.RightReadOnly, this.tangentA);
+    }
+    this.tangentA.normalize();
+    Vector3.CrossToRef(normal, this.tangentA, this.tangentB).normalize();
+
+    const densityScale =
+      this.effectDensity === 'low' ? 0.55 : this.effectDensity === 'medium' ? 0.78 : 1.0;
+
+    // 1) Yumuşak koyu kızıl kan buharı (HS'te daha dolgun ve fark edilir)
+    const puffCount = Math.max(1, Math.round((isHeadshot ? 5 : 3) * densityScale));
+    for (let i = 0; i < puffCount; i += 1) {
+      const puff = this.bloodPuffs[this.bloodPuffCursor];
+      this.bloodPuffCursor = (this.bloodPuffCursor + 1) % BLOOD_PUFF_POOL_SIZE;
+      if (!puff) {
+        continue;
+      }
+
+      const angle = (i / puffCount) * Math.PI * 2 + Math.random() * 0.9;
+      const lateral = (isHeadshot ? 0.45 : 0.28) + Math.random() * 0.45;
+      const cosA = Math.cos(angle) * lateral;
+      const sinA = Math.sin(angle) * lateral;
+      const speed = (isHeadshot ? 1.1 : 0.65) + Math.random() * 0.65;
+
+      puff.velocity.set(
+        (normal.x * 0.75 + this.tangentA.x * cosA + this.tangentB.x * sinA) * speed,
+        (normal.y * 0.75 + this.tangentA.y * cosA + this.tangentB.y * sinA) * speed +
+          (isHeadshot ? 0.55 : 0.22),
+        (normal.z * 0.75 + this.tangentA.z * cosA + this.tangentB.z * sinA) * speed,
+      );
+
+      puff.mesh.position.set(
+        point.x + normal.x * 0.04 + this.tangentA.x * cosA * 0.05,
+        point.y + normal.y * 0.04 + this.tangentA.y * cosA * 0.05,
+        point.z + normal.z * 0.04 + this.tangentA.z * cosA * 0.05,
+      );
+      puff.lifetimeSeconds = (isHeadshot ? 0.42 : 0.3) + Math.random() * 0.12;
+      puff.remainingSeconds = puff.lifetimeSeconds;
+      puff.startScale = (isHeadshot ? 0.65 : 0.42) + Math.random() * 0.2;
+      puff.endScale = (isHeadshot ? 2.15 : 1.32) + Math.random() * 0.4;
+      puff.mesh.scaling.set(puff.startScale, puff.startScale, puff.startScale);
+      puff.mesh.visibility = isHeadshot ? 0.92 : 0.72;
+      puff.mesh.isVisible = true;
+    }
+
+    // 2) İnce kızıl kan damlacıkları (yerçekimiyle hafif yay çizerek dağılır)
+    const dropCount = Math.max(2, Math.round((isHeadshot ? 10 : 5) * densityScale));
+    for (let i = 0; i < dropCount; i += 1) {
+      const drop = this.bloodDrops[this.bloodDropCursor];
+      this.bloodDropCursor = (this.bloodDropCursor + 1) % BLOOD_DROP_POOL_SIZE;
+      if (!drop) {
+        continue;
+      }
+
+      const angle = (i / dropCount) * Math.PI * 2 + Math.random() * 0.85;
+      const spread = (isHeadshot ? 0.65 : 0.4) + Math.random() * 0.7;
+      const speed = (isHeadshot ? 2.8 : 1.75) + Math.random() * 2.1;
+      const cosA = Math.cos(angle) * spread;
+      const sinA = Math.sin(angle) * spread;
+
+      drop.velocity
+        .set(
+          normal.x * 0.8 + this.tangentA.x * cosA + this.tangentB.x * sinA,
+          normal.y * 0.8 + this.tangentA.y * cosA + this.tangentB.y * sinA + (isHeadshot ? 0.55 : 0.28),
+          normal.z * 0.8 + this.tangentA.z * cosA + this.tangentB.z * sinA,
+        )
+        .normalize()
+        .scaleInPlace(speed);
+
+      drop.mesh.position.set(
+        point.x + normal.x * 0.03,
+        point.y + normal.y * 0.03,
+        point.z + normal.z * 0.03,
+      );
+      this.targetVec.copyFrom(drop.mesh.position).addInPlace(drop.velocity);
+      drop.mesh.lookAt(this.targetVec);
+      drop.lifetimeSeconds = (isHeadshot ? 0.34 : 0.22) + Math.random() * 0.1;
+      drop.remainingSeconds = drop.lifetimeSeconds;
+      drop.startScale = (isHeadshot ? 1.1 : 0.78) + Math.random() * 0.35;
+      drop.endScale = 0.22;
+      drop.mesh.scaling.set(drop.startScale, drop.startScale, drop.startScale);
+      drop.mesh.visibility = isHeadshot ? 0.95 : 0.8;
+      drop.mesh.isVisible = true;
+    }
+
+    // 3) Kafa vuruşunda CS2 "dink" hissi için 4 kısa parlak kıvılcım çakması
+    if (isHeadshot) {
+      const hsSparks = this.effectDensity === 'low' ? 2 : 4;
+      for (let i = 0; i < hsSparks; i += 1) {
+        const spark = this.sparks[this.sparkCursor];
+        this.sparkCursor = (this.sparkCursor + 1) % SPARK_POOL_SIZE;
+        if (!spark) {
+          continue;
+        }
+        const angle = (i / hsSparks) * Math.PI * 2 + Math.random() * 0.7;
+        const speed = 3.2 + Math.random() * 2.4;
+        const cosA = Math.cos(angle) * 0.8;
+        const sinA = Math.sin(angle) * 0.8;
+        spark.velocity
+          .set(
+            normal.x + this.tangentA.x * cosA + this.tangentB.x * sinA,
+            normal.y + this.tangentA.y * cosA + this.tangentB.y * sinA + 0.55,
+            normal.z + this.tangentA.z * cosA + this.tangentB.z * sinA,
+          )
+          .normalize()
+          .scaleInPlace(speed);
+        spark.mesh.position.set(
+          point.x + normal.x * 0.03,
+          point.y + normal.y * 0.03,
+          point.z + normal.z * 0.03,
+        );
+        this.targetVec.copyFrom(spark.mesh.position).addInPlace(spark.velocity);
+        spark.mesh.lookAt(this.targetVec);
+        spark.lifetimeSeconds = 0.16 + Math.random() * 0.06;
+        spark.remainingSeconds = spark.lifetimeSeconds;
+        spark.startScale = 1.05;
+        spark.endScale = 0.15;
+        spark.mesh.scaling.set(1.05, 1.05, 1.05);
+        spark.mesh.visibility = 1;
+        spark.mesh.isVisible = true;
+      }
     }
   }
 
@@ -620,6 +817,55 @@ export class ImpactPool {
       const t = 1 - shell.remainingSeconds / shell.lifetimeSeconds;
       shell.mesh.visibility = t > 0.72 ? (1 - t) / 0.28 : 1;
     }
+
+    // Kan buharı parçacıkları
+    for (const puff of this.bloodPuffs) {
+      if (puff.remainingSeconds <= 0) {
+        continue;
+      }
+      puff.remainingSeconds -= deltaSeconds;
+      if (puff.remainingSeconds <= 0) {
+        puff.mesh.isVisible = false;
+        continue;
+      }
+      const drag = Math.max(0, 1 - deltaSeconds * 3.8);
+      puff.velocity.x *= drag;
+      puff.velocity.z *= drag;
+      puff.velocity.y -= 1.4 * deltaSeconds;
+      puff.mesh.position.addInPlaceFromFloats(
+        puff.velocity.x * deltaSeconds,
+        puff.velocity.y * deltaSeconds,
+        puff.velocity.z * deltaSeconds,
+      );
+      const t = 1 - puff.remainingSeconds / puff.lifetimeSeconds;
+      const s = puff.startScale + (puff.endScale - puff.startScale) * t;
+      puff.mesh.scaling.set(s, s, s);
+      puff.mesh.visibility = 0.88 * (1 - t) * (1 - t);
+    }
+
+    // Kan damlacıkları
+    for (const drop of this.bloodDrops) {
+      if (drop.remainingSeconds <= 0) {
+        continue;
+      }
+      drop.remainingSeconds -= deltaSeconds;
+      if (drop.remainingSeconds <= 0) {
+        drop.mesh.isVisible = false;
+        continue;
+      }
+      drop.velocity.y += BLOOD_DROP_GRAVITY * deltaSeconds;
+      drop.mesh.position.addInPlaceFromFloats(
+        drop.velocity.x * deltaSeconds,
+        drop.velocity.y * deltaSeconds,
+        drop.velocity.z * deltaSeconds,
+      );
+      this.targetVec.copyFrom(drop.mesh.position).addInPlace(drop.velocity);
+      drop.mesh.lookAt(this.targetVec);
+      const t = 1 - drop.remainingSeconds / drop.lifetimeSeconds;
+      const s = drop.startScale + (drop.endScale - drop.startScale) * t;
+      drop.mesh.scaling.set(s, s, s);
+      drop.mesh.visibility = 1 - t;
+    }
   }
 
   public dispose(): void {
@@ -658,12 +904,24 @@ export class ImpactPool {
     }
     this.shells.length = 0;
 
+    for (const puff of this.bloodPuffs) {
+      puff.mesh.dispose();
+    }
+    this.bloodPuffs.length = 0;
+
+    for (const drop of this.bloodDrops) {
+      drop.mesh.dispose();
+    }
+    this.bloodDrops.length = 0;
+
     this.markMaterial.dispose();
     this.sparkMaterial.dispose();
     this.dustMaterial.dispose();
     this.debrisMaterial.dispose();
     this.tracerMaterial.dispose();
     this.shellMaterial.dispose();
+    this.bloodPuffMaterial.dispose();
+    this.bloodDropMaterial.dispose();
     for (const tex of this.textures) {
       tex.dispose();
     }
@@ -733,6 +991,47 @@ export class ImpactPool {
     ctx.beginPath();
     ctx.arc(32, 32, 30, 0, Math.PI * 2);
     ctx.fill();
+
+    tex.hasAlpha = true;
+    tex.update();
+    this.textures.push(tex);
+    return tex;
+  }
+
+  /**
+   * Hafif, doğal kenarlı koyu kızıl kan buharı/sıçrama dokusu.
+   */
+  private createBloodMistTexture(scene: Scene): DynamicTexture {
+    const tex = new DynamicTexture('tex-blood-mist', { width: 64, height: 64 }, scene, true);
+    const ctx = tex.getContext();
+    ctx.clearRect(0, 0, 64, 64);
+
+    // Ana yumuşak kızıl çekirdek
+    const grad = ctx.createRadialGradient(32, 32, 3, 32, 32, 28);
+    grad.addColorStop(0, 'rgba(135, 10, 12, 0.92)');
+    grad.addColorStop(0.42, 'rgba(110, 8, 10, 0.62)');
+    grad.addColorStop(0.75, 'rgba(82, 6, 8, 0.22)');
+    grad.addColorStop(1, 'rgba(65, 4, 6, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(32, 32, 28, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Doğal sıçrama dokusu için küçük çevre damlacıkları
+    const flecks: ReadonlyArray<readonly [number, number, number]> = [
+      [18, 22, 4.5],
+      [46, 24, 3.8],
+      [22, 44, 4.2],
+      [44, 42, 3.4],
+      [33, 15, 3.2],
+      [50, 34, 2.8],
+    ];
+    ctx.fillStyle = 'rgba(120, 8, 10, 0.68)';
+    for (const [fx, fy, fr] of flecks) {
+      ctx.beginPath();
+      ctx.arc(fx, fy, fr, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     tex.hasAlpha = true;
     tex.update();

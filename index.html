@@ -365,33 +365,57 @@
         left: var(--ch-gap);
       }
 
+      /* Yalnızca kafa vuruşunda (HS) kısa süreli sade kırmızı-altın mikro vuruş işareti (hasar yazısı yok) */
       #hit-feedback {
         position: fixed;
-        top: calc(50% - 44px);
+        top: 50%;
         left: 50%;
+        width: 0;
+        height: 0;
         z-index: 18;
-        transform: translateX(-50%);
-        padding: 4px 10px;
-        border-radius: 6px;
-        background: rgba(14, 18, 24, 0.8);
-        color: #f4f6f8;
-        font-size: 13px;
-        font-weight: 800;
-        letter-spacing: 0.6px;
-        border: 1px solid rgba(255, 255, 255, 0.2);
         opacity: 0;
         pointer-events: none;
-        transition: opacity 0.12s ease;
+        transform: scale(0.8);
+        transition: opacity 0.14s ease-out, transform 0.14s ease-out;
       }
 
       #hit-feedback.visible {
         opacity: 1;
+        transform: scale(1.06);
       }
 
-      #hit-feedback.headshot {
-        background: rgba(178, 34, 28, 0.92);
-        color: #ffe875;
-        border-color: #ffd166;
+      .hs-tick {
+        position: absolute;
+        width: 9px;
+        height: 2px;
+        border-radius: 1px;
+        background: #ff453a;
+        box-shadow: 0 0 4px rgba(255, 69, 58, 0.85), 0 0 1px rgba(0, 0, 0, 0.95);
+        transform-origin: center;
+      }
+
+      .hs-tl {
+        left: -14px;
+        top: -10px;
+        transform: rotate(45deg);
+      }
+
+      .hs-tr {
+        left: 5px;
+        top: -10px;
+        transform: rotate(-45deg);
+      }
+
+      .hs-bl {
+        left: -14px;
+        top: 8px;
+        transform: rotate(-45deg);
+      }
+
+      .hs-br {
+        left: 5px;
+        top: 8px;
+        transform: rotate(45deg);
       }
 
       #desktop-hint {
