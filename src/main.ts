@@ -8,6 +8,7 @@ import { KeyboardMouseProvider } from './input/KeyboardMouseProvider';
 import { TouchInputProvider } from './input/TouchInputProvider';
 import { PlayerController } from './player/PlayerController';
 import { GameSettings, SettingsStore } from './settings/settingsStore';
+import { HudLayoutEditor } from './ui/HudLayoutEditor';
 import { MobileControlsOverlay } from './ui/MobileControlsOverlay';
 import { SettingsOverlay } from './ui/SettingsOverlay';
 import { ShootingController } from './weapons/ShootingController';
@@ -52,6 +53,7 @@ function bootstrap(): void {
   let audio: AudioManager | null = null;
   let controlsOverlay: MobileControlsOverlay | null = null;
   let settingsOverlay: SettingsOverlay | null = null;
+  let hudLayoutEditor: HudLayoutEditor | null = null;
   let unsubscribeSettings: (() => void) | null = null;
   let inputManager: InputManager | null = null;
   let player: PlayerController | null = null;
@@ -63,6 +65,8 @@ function bootstrap(): void {
     unsubscribeLoop = null;
     unsubscribeSettings?.();
     unsubscribeSettings = null;
+    hudLayoutEditor?.dispose();
+    hudLayoutEditor = null;
     settingsOverlay?.dispose();
     settingsOverlay = null;
     shooting?.dispose();
@@ -136,6 +140,7 @@ function bootstrap(): void {
     let lastAppliedResolutionScale = -1;
     const applyAllSettings = (settings: Readonly<GameSettings>): void => {
       controlsOverlay?.applyCrosshairSettings(settings.crosshair);
+      controlsOverlay?.applyTouchHudLayout(settings.hudLayout);
       controlsOverlay?.setShowFps(settings.graphics.showFps);
       controlsOverlay?.setAudioMuted(settings.audio.muted);
 
@@ -156,23 +161,44 @@ function bootstrap(): void {
     applyAllSettings(settingsStore.get());
     unsubscribeSettings = settingsStore.subscribe(applyAllSettings);
 
+    const syncGameplayPaused = (): void => {
+      const paused = Boolean(settingsOverlay?.isOpen() || hudLayoutEditor?.isActive());
+      keyboardMouse.setPaused(paused);
+      touchProvider.setPaused(paused);
+    };
+
+    hudLayoutEditor = new HudLayoutEditor({
+      store: settingsStore,
+      overlay: controlsOverlay,
+      container: document.body,
+      onActiveChange: () => {
+        syncGameplayPaused();
+      },
+    });
+
     settingsOverlay = new SettingsOverlay({
       store: settingsStore,
       container: document.body,
       onOpenChange: (isOpen) => {
+        if (isOpen && hudLayoutEditor?.isActive()) {
+          hudLayoutEditor.cancelAndClose();
+        }
         controlsOverlay?.setSettingsOpen(isOpen);
-        keyboardMouse.setPaused(isOpen);
+        syncGameplayPaused();
       },
       onResume: () => {
-        if (!isTouchDevice) {
+        if (!isTouchDevice && !hudLayoutEditor?.isActive()) {
           keyboardMouse.requestPointerLock();
         }
+      },
+      onOpenHudEditor: () => {
+        hudLayoutEditor?.open();
       },
     });
 
     unsubscribeLoop = host.loop.subscribe((deltaSeconds) => {
       controlsOverlay?.updateFps(deltaSeconds);
-      if (settingsOverlay?.isOpen()) {
+      if (settingsOverlay?.isOpen() || hudLayoutEditor?.isActive()) {
         inputManager?.endFrame();
         return;
       }

@@ -1,5 +1,15 @@
 import { WeaponSlot } from '../data/weapons';
 import { TouchControlElements } from '../input/TouchInputProvider';
+import {
+  OrientationHudLayout,
+  TOUCH_CONTROL_BASE_SIZES,
+  TOUCH_CONTROL_IDS,
+  TouchControlId,
+  TouchHudLayoutSettings,
+  createDefaultTouchHudLayout,
+  detectOrientation,
+  normalizedToSafePixel,
+} from '../settings/hudLayout';
 import { CrosshairSettings } from '../settings/settingsStore';
 import { RECOIL_CONFIG } from '../weapons/RecoilConfig';
 import { WeaponHudSnapshot } from '../weapons/WeaponSystem';
@@ -14,6 +24,13 @@ export interface MobileOverlayOptions {
 const SPEAKER_ON_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
 const SPEAKER_OFF_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
 const SETTINGS_GEAR_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
+
+// PUBG Mobile stili keskin beyaz inline SVG dokunmatik kontrol ikonları (yazısız)
+const FIRE_BULLET_SVG = `<svg viewBox="0 0 36 36" width="32" height="32" fill="none" aria-hidden="true"><g transform="rotate(-38 18 18)"><path d="M18 5c2.7 3.2 4.1 6.7 4.1 10.6v8.2h-8.2v-8.2C13.9 11.7 15.3 8.2 18 5Z" fill="currentColor"/><rect x="13.4" y="25.2" width="9.2" height="2.6" rx="0.9" fill="currentColor"/><rect x="12.6" y="29" width="10.8" height="2.4" rx="1" fill="currentColor"/><path d="M13.9 16.4h8.2" stroke="rgba(16,20,28,0.65)" stroke-width="1.5"/></g></svg>`;
+const SCOPE_RETICLE_SVG = `<svg viewBox="0 0 32 32" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="16" cy="16" r="9.5"/><path d="M16 3.5v5.5M16 23v5.5M3.5 16H9M23 16h5.5"/><circle cx="16" cy="16" r="1.7" fill="currentColor" stroke="none"/></svg>`;
+const RELOAD_MAG_SVG = `<svg viewBox="0 0 32 32" width="25" height="25" fill="none" aria-hidden="true"><path d="M10.5 7.5h7.2l-1.4 7.6c-.4 2.4-.2 4.6.8 6.8l-6.1 1.6c-1.4-2.8-1.7-6-1.1-9.3l.6-6.7Z" fill="currentColor"/><path d="M11 23.6l6.8-1.7.8 2-6.8 1.8-.8-2.1Z" fill="currentColor"/><path d="M23.5 10.2a7.2 7.2 0 0 1 1.8 8.3 7.2 7.2 0 0 1-5.8 4.4" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><path d="M24.2 6.8l.4 4.4-4.2-.8" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const CROUCH_PERSON_SVG = `<svg viewBox="0 0 32 32" width="25" height="25" fill="none" aria-hidden="true"><circle cx="17.5" cy="8.2" r="2.7" fill="currentColor"/><path d="M15.8 12.2l-3.6 4.4c-.7.9-.5 2.1.4 2.7l3.6 2.1-1.3 4.6" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.2 13.8l4.4 2.1 2.4-1.3" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M15.8 20.6l5.1 1.1 1.5 4.4" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const JUMP_PERSON_SVG = `<svg viewBox="0 0 32 32" width="25" height="25" fill="none" aria-hidden="true"><path d="M10 8.5l2.5-2.6L15 8.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="18.2" cy="8" r="2.6" fill="currentColor"/><path d="M17.2 11.8l-1.8 5.6 4.4 2.2 1.6 4.7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M15.4 17.4l-4.6 2.7-1.2 3.9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.8 13.4l-4.5-1.5M17.4 13.6l4.4-2.2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>`;
 
 function formatClock(totalSeconds: number): string {
   const clamped = Math.max(0, Math.floor(totalSeconds));
@@ -53,10 +70,16 @@ export class MobileControlsOverlay {
   private readonly audioToggleEl: HTMLButtonElement;
   private readonly settingsToggleEl: HTMLButtonElement;
   private readonly fpsBadgeEl: HTMLDivElement;
+  private readonly controlElementsMap: Record<TouchControlId, HTMLElement>;
   private readonly slotButtonMap = new Map<WeaponSlot, HTMLElement>();
   private readonly onAudioClickBound: (e: Event) => void;
   private readonly onSettingsClickBound: (e: Event) => void;
+  private readonly onViewportResizeBound: () => void;
 
+  private hudLayoutSettings: TouchHudLayoutSettings = createDefaultTouchHudLayout();
+  private hudEditMode = false;
+  private lastWeaponHasScope = false;
+  private lastWeaponIsMelee = false;
   private hitFeedbackTimer = 0;
   private roundTimerSeconds = 115; // 1:55 başlangıç sayacı
   private baseCrosshairGapPx: number = RECOIL_CONFIG.crosshair.baseGapPx;
@@ -126,8 +149,12 @@ export class MobileControlsOverlay {
 
       <div id="touch-look-zone" aria-label="Kamera sürükleme alanı"></div>
 
-      <div id="touch-joystick-zone" aria-label="Sanal hareket joystick'i">
+      <div id="touch-joystick-zone" class="hud-touch-control" data-hud-control="joystick" aria-label="Sanal hareket joystick'i">
         <div class="joystick-ring">
+          <span class="joy-tick joy-t"></span>
+          <span class="joy-tick joy-b"></span>
+          <span class="joy-tick joy-l"></span>
+          <span class="joy-tick joy-r"></span>
           <div id="touch-joystick-knob" class="joystick-knob"></div>
         </div>
       </div>
@@ -148,16 +175,11 @@ export class MobileControlsOverlay {
         </div>
       </div>
 
-      <div id="touch-weapon-buttons">
-        <button id="btn-scope" type="button" class="touch-btn touch-btn-scope hidden">DÜRBÜN</button>
-        <button id="btn-reload" type="button" class="touch-btn touch-btn-sm">R</button>
-        <button id="btn-fire" type="button" class="touch-btn touch-btn-fire">ATEŞ</button>
-      </div>
-
-      <div id="touch-action-buttons">
-        <button id="btn-crouch" type="button" class="touch-btn">ÇÖMEL</button>
-        <button id="btn-jump" type="button" class="touch-btn">ZIPLA</button>
-      </div>
+      <button id="btn-scope" type="button" class="touch-btn touch-btn-scope hud-touch-control hidden" data-hud-control="scope" aria-label="Dürbün aç veya kapat">${SCOPE_RETICLE_SVG}</button>
+      <button id="btn-reload" type="button" class="touch-btn touch-btn-reload hud-touch-control" data-hud-control="reload" aria-label="Şarjör değiştir">${RELOAD_MAG_SVG}</button>
+      <button id="btn-fire" type="button" class="touch-btn touch-btn-fire hud-touch-control" data-hud-control="fire" aria-label="Ateş et">${FIRE_BULLET_SVG}</button>
+      <button id="btn-crouch" type="button" class="touch-btn touch-btn-crouch hud-touch-control" data-hud-control="crouch" aria-label="Çömel veya kalk">${CROUCH_PERSON_SVG}</button>
+      <button id="btn-jump" type="button" class="touch-btn touch-btn-jump hud-touch-control" data-hud-control="jump" aria-label="Zıpla">${JUMP_PERSON_SVG}</button>
     `;
     container.appendChild(this.root);
 
@@ -189,6 +211,15 @@ export class MobileControlsOverlay {
       weaponSlotButtons: slotButtons,
     };
 
+    this.controlElementsMap = {
+      joystick: this.elements.joystickZone,
+      fire: this.elements.fireButton,
+      scope: this.elements.scopeButton,
+      reload: this.elements.reloadButton,
+      crouch: this.elements.crouchButton,
+      jump: this.elements.jumpButton,
+    };
+
     this.zoneLabelEl = this.requireElement('hud-zone-name');
     this.timerEl = this.requireElement('hud-timer');
     this.hintEl = this.requireElement('desktop-hint') as HTMLDivElement;
@@ -218,8 +249,63 @@ export class MobileControlsOverlay {
       event.stopPropagation();
       options.onToggleSettings?.();
     };
+    this.onViewportResizeBound = () => {
+      if (!this.hudEditMode) {
+        this.renderActiveHudLayout();
+      }
+    };
     this.audioToggleEl.addEventListener('pointerdown', this.onAudioClickBound);
     this.settingsToggleEl.addEventListener('pointerdown', this.onSettingsClickBound);
+    window.addEventListener('resize', this.onViewportResizeBound);
+    window.addEventListener('orientationchange', this.onViewportResizeBound);
+
+    this.renderActiveHudLayout();
+  }
+
+  public getTouchControlElementsMap(): Readonly<Record<TouchControlId, HTMLElement>> {
+    return this.controlElementsMap;
+  }
+
+  public applyTouchHudLayout(layoutSettings: Readonly<TouchHudLayoutSettings>): void {
+    this.hudLayoutSettings = layoutSettings;
+    if (!this.hudEditMode) {
+      this.renderActiveHudLayout();
+    }
+  }
+
+  public applyOrientationLayout(layout: Readonly<OrientationHudLayout>): void {
+    const w = window.innerWidth || 1280;
+    const h = window.innerHeight || 720;
+    for (const id of TOUCH_CONTROL_IDS) {
+      const el = this.controlElementsMap[id];
+      const item = layout[id];
+      const baseSize = TOUCH_CONTROL_BASE_SIZES[id];
+      const { px, py } = normalizedToSafePixel(item, baseSize, w, h);
+      el.style.left = `${px.toFixed(1)}px`;
+      el.style.top = `${py.toFixed(1)}px`;
+      el.style.setProperty('--hud-scale', item.scale.toFixed(3));
+      el.style.setProperty('--hud-opacity', item.opacity.toFixed(3));
+    }
+  }
+
+  public setHudEditMode(active: boolean): void {
+    this.hudEditMode = active;
+    this.root.classList.toggle('hud-edit-mode', active);
+    this.syncContextualButtonVisibility();
+    if (!active) {
+      this.renderActiveHudLayout();
+    }
+  }
+
+  private renderActiveHudLayout(): void {
+    const orientation = detectOrientation(window.innerWidth || 1280, window.innerHeight || 720);
+    this.applyOrientationLayout(this.hudLayoutSettings[orientation]);
+  }
+
+  private syncContextualButtonVisibility(): void {
+    // Düzenleme modunda tüm 6 buton her zaman görünür ve sürüklenebilir
+    this.scopeButtonEl.classList.toggle('hidden', !this.hudEditMode && !this.lastWeaponHasScope);
+    this.reloadButtonEl.classList.toggle('hidden', !this.hudEditMode && this.lastWeaponIsMelee);
   }
 
   public setAudioMuted(muted: boolean): void {
@@ -295,14 +381,20 @@ export class MobileControlsOverlay {
       btn.classList.toggle('active', slot === snapshot.slot);
     }
 
-    // DÜRBÜN butonu yalnızca AWP seçiliyken görünür
-    this.scopeButtonEl.classList.toggle('hidden', !snapshot.hasScope);
+    // DÜRBÜN butonu yalnızca AWP seçiliyken (veya HUD düzenleme modundayken) görünür; ikon korunur
+    this.lastWeaponHasScope = snapshot.hasScope;
+    this.lastWeaponIsMelee = snapshot.isMelee;
+    this.syncContextualButtonVisibility();
     this.scopeButtonEl.classList.toggle('active', isScoped);
-    this.scopeButtonEl.textContent =
-      snapshot.scopeLevel === 2 ? 'DÜRBÜN 2x' : snapshot.scopeLevel === 1 ? 'DÜRBÜN 1x' : 'DÜRBÜN';
-
-    // Bıçak seçiliyken şarjör butonu gizlenir
-    this.reloadButtonEl.classList.toggle('hidden', snapshot.isMelee);
+    this.scopeButtonEl.classList.toggle('scope-x2', snapshot.scopeLevel === 2);
+    this.scopeButtonEl.setAttribute(
+      'aria-label',
+      snapshot.scopeLevel === 2
+        ? 'Dürbün 2x aktif'
+        : snapshot.scopeLevel === 1
+          ? 'Dürbün 1x aktif'
+          : 'Dürbün aç veya kapat',
+    );
 
     this.weaponNameEl.textContent = `[${snapshot.slot}] ${snapshot.shortLabel}`;
     if (snapshot.isMelee) {
@@ -381,6 +473,8 @@ export class MobileControlsOverlay {
     this.disposed = true;
     this.audioToggleEl.removeEventListener('pointerdown', this.onAudioClickBound);
     this.settingsToggleEl.removeEventListener('pointerdown', this.onSettingsClickBound);
+    window.removeEventListener('resize', this.onViewportResizeBound);
+    window.removeEventListener('orientationchange', this.onViewportResizeBound);
     this.root.remove();
   }
 

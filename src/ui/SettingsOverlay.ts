@@ -12,12 +12,14 @@ export interface SettingsOverlayOptions {
   container?: HTMLElement;
   onOpenChange?: (open: boolean) => void;
   onResume?: () => void;
+  onOpenHudEditor?: () => void;
 }
 
 type SettingsTabId = 'crosshair' | 'controls' | 'graphics' | 'audio';
 
 const CLOSE_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
 const RESET_SVG = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>`;
+const HUD_LAYOUT_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><circle cx="17.5" cy="17.5" r="3.5"/></svg>`;
 const GEAR_SMALL_SVG = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
 
 /**
@@ -28,6 +30,7 @@ export class SettingsOverlay {
   private readonly store: SettingsStore;
   private readonly onOpenChange?: (open: boolean) => void;
   private readonly onResume?: () => void;
+  private readonly onOpenHudEditor?: () => void;
   private readonly backdrop: HTMLDivElement;
   private readonly previewCrosshairEl: HTMLElement;
   private readonly unsubscribeStore: () => void;
@@ -41,6 +44,7 @@ export class SettingsOverlay {
     this.store = options.store;
     this.onOpenChange = options.onOpenChange;
     this.onResume = options.onResume;
+    this.onOpenHudEditor = options.onOpenHudEditor;
 
     const container = options.container ?? document.body;
     const L = SETTINGS_LIMITS;
@@ -140,6 +144,11 @@ export class SettingsOverlay {
             <div class="settings-toggles-grid">
               <label class="settings-toggle"><input id="set-ctrl-inverty" type="checkbox" /><span>Y Eksenini Ters Çevir (Invert Y)</span></label>
             </div>
+
+            <button id="settings-btn-hud-layout" type="button" class="settings-action-card">
+              ${HUD_LAYOUT_SVG}
+              <span>Buton Düzenini Özelleştir</span>
+            </button>
           </section>
 
           <!-- GRAFİK -->
@@ -285,6 +294,11 @@ export class SettingsOverlay {
 
     this.requireElement('settings-btn-reset').addEventListener('click', () => {
       this.store.reset();
+    });
+
+    this.requireElement('settings-btn-hud-layout').addEventListener('click', () => {
+      this.setOpen(false);
+      this.onOpenHudEditor?.();
     });
 
     // Sekme geçişleri

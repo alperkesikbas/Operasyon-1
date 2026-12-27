@@ -1,3 +1,13 @@
+import {
+  OrientationHudLayout,
+  OrientationMode,
+  TouchHudLayoutSettings,
+  cloneTouchHudLayout,
+  createDefaultTouchHudLayout,
+  sanitizeOrientationLayout,
+  sanitizeTouchHudLayout,
+} from './hudLayout';
+
 export type GraphicsPresetId = 'mobile' | 'medium' | 'high';
 export type EffectDensityId = 'low' | 'medium' | 'high';
 
@@ -60,6 +70,7 @@ export interface GameSettings {
   controls: ControlSettings;
   graphics: GraphicsSettings;
   audio: AudioSettings;
+  hudLayout: TouchHudLayoutSettings;
 }
 
 export interface GameSettingsPatch {
@@ -67,6 +78,7 @@ export interface GameSettingsPatch {
   controls?: Partial<ControlSettings>;
   graphics?: Partial<GraphicsSettings>;
   audio?: Partial<AudioSettings>;
+  hudLayout?: Partial<TouchHudLayoutSettings>;
 }
 
 export interface StorageLike {
@@ -212,6 +224,7 @@ export function createDefaultSettings(isTouchDevice: boolean = false): GameSetti
       sfxVolume: 1.0,
       movementVolume: 0.85,
     },
+    hudLayout: createDefaultTouchHudLayout(),
   };
 }
 
@@ -222,6 +235,7 @@ function cloneSettings(settings: GameSettings): GameSettings {
     controls: { ...settings.controls },
     graphics: { ...settings.graphics },
     audio: { ...settings.audio },
+    hudLayout: cloneTouchHudLayout(settings.hudLayout),
   };
 }
 
@@ -309,6 +323,7 @@ export function sanitizeSettings(
         base.audio.movementVolume,
       ),
     },
+    hudLayout: sanitizeTouchHudLayout(raw.hudLayout, base.hudLayout),
   };
 }
 
@@ -359,11 +374,28 @@ export class SettingsStore {
       controls: { ...this.state.controls, ...(patch.controls ?? {}) },
       graphics: { ...this.state.graphics, ...(patch.graphics ?? {}) },
       audio: { ...this.state.audio, ...(patch.audio ?? {}) },
+      hudLayout: {
+        landscape: patch.hudLayout?.landscape
+          ? sanitizeOrientationLayout(patch.hudLayout.landscape, this.defaults.hudLayout.landscape)
+          : this.state.hudLayout.landscape,
+        portrait: patch.hudLayout?.portrait
+          ? sanitizeOrientationLayout(patch.hudLayout.portrait, this.defaults.hudLayout.portrait)
+          : this.state.hudLayout.portrait,
+      },
     };
     this.state = sanitizeSettings(merged, this.defaults);
     this.saveToStorage();
     this.emit();
     return this.state;
+  }
+
+  public updateHudLayoutForOrientation(
+    orientation: OrientationMode,
+    layout: OrientationHudLayout,
+  ): Readonly<GameSettings> {
+    return this.update({
+      hudLayout: orientation === 'landscape' ? { landscape: layout } : { portrait: layout },
+    });
   }
 
   public applyGraphicsPreset(preset: GraphicsPresetId): Readonly<GameSettings> {

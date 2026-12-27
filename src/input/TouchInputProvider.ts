@@ -52,6 +52,7 @@ export class TouchInputProvider implements IInputProvider {
   private pendingReload = false;
   private pendingScopeToggle = false;
   private pendingWeaponSlot: WeaponSlot | null = null;
+  private paused = false;
   private disposed = false;
 
   private readonly onJoystickDownBound: (e: PointerEvent) => void;
@@ -72,7 +73,7 @@ export class TouchInputProvider implements IInputProvider {
     this.elements = elements;
 
     this.onJoystickDownBound = (event: PointerEvent) => {
-      if (this.joystickPointerId !== null) {
+      if (this.paused || this.joystickPointerId !== null) {
         return;
       }
       event.preventDefault();
@@ -96,6 +97,7 @@ export class TouchInputProvider implements IInputProvider {
 
     this.onLookDownBound = (event: PointerEvent) => {
       if (
+        this.paused ||
         this.lookPointerId !== null ||
         event.pointerId === this.joystickPointerId ||
         event.pointerId === this.firePointerId
@@ -117,7 +119,7 @@ export class TouchInputProvider implements IInputProvider {
     };
 
     this.onFireDownBound = (event: PointerEvent) => {
-      if (this.firePointerId !== null) {
+      if (this.paused || this.firePointerId !== null) {
         return;
       }
       event.preventDefault();
@@ -127,6 +129,9 @@ export class TouchInputProvider implements IInputProvider {
     };
 
     this.onPointerMoveBound = (event: PointerEvent) => {
+      if (this.paused) {
+        return;
+      }
       if (event.pointerId === this.joystickPointerId) {
         event.preventDefault();
         this.updateJoystick(event.clientX, event.clientY);
@@ -158,12 +163,18 @@ export class TouchInputProvider implements IInputProvider {
     };
 
     this.onJumpDownBound = (event: PointerEvent) => {
+      if (this.paused) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       this.pendingJump = true;
     };
 
     this.onCrouchDownBound = (event: PointerEvent) => {
+      if (this.paused) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       this.crouchActive = !this.crouchActive;
@@ -171,12 +182,18 @@ export class TouchInputProvider implements IInputProvider {
     };
 
     this.onReloadDownBound = (event: PointerEvent) => {
+      if (this.paused) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       this.pendingReload = true;
     };
 
     this.onScopeDownBound = (event: PointerEvent) => {
+      if (this.paused) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       this.pendingScopeToggle = true;
@@ -192,6 +209,9 @@ export class TouchInputProvider implements IInputProvider {
 
     for (const item of this.elements.weaponSlotButtons) {
       const handler = (event: PointerEvent) => {
+        if (this.paused) {
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
         this.pendingWeaponSlot = item.slot;
@@ -205,7 +225,36 @@ export class TouchInputProvider implements IInputProvider {
     window.addEventListener('pointercancel', this.onPointerUpBound);
   }
 
+  /**
+   * Ayarlar paneli veya HUD düzenleme modu açıkken dokunmatik girişleri duraklatır.
+   */
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (paused) {
+      this.resetJoystick();
+      this.lookPointerId = null;
+      this.firePointerId = null;
+      this.elements.fireButton.classList.remove('active');
+      this.resetFrameDeltas();
+    }
+  }
+
   public sample(out: InputState): void {
+    if (this.paused) {
+      out.moveX = 0;
+      out.moveY = 0;
+      out.lookDeltaX = 0;
+      out.lookDeltaY = 0;
+      out.walkSlow = false;
+      out.sprint = false;
+      out.crouch = false;
+      out.jump = false;
+      out.fire = false;
+      out.reload = false;
+      out.scopeToggle = false;
+      out.weaponSlot = null;
+      return;
+    }
     out.moveX = this.moveX;
     out.moveY = this.moveY;
     out.lookDeltaX = this.pendingLookX;
