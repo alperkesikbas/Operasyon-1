@@ -21,12 +21,6 @@ export interface GyroAxisDelta {
   pitchRad: number;
 }
 
-export interface GravityVector {
-  x: number;
-  y: number;
-  z: number;
-}
-
 export interface Quaternion4 {
   x: number;
   y: number;
@@ -36,17 +30,20 @@ export interface Quaternion4 {
 
 export const DEG_TO_RAD = Math.PI / 180;
 
+/** Tek sensör örneğinde izin verilen en yüksek dt (saniye) */
+export const MAX_GYRO_DT_SECONDS = 0.05;
+
 /**
- * Mobil FPS el tutuşunda 1.0x hassasiyetin akıcı ve yeterli hissedilmesi için temel kazanç.
- * (30° telefon çevirme ~72° oyun içi bakış dönüşü sağlar; ADS çarpanı dürbünde inceliği korur.)
+ * Mobil FPS el tutuşunda 1.0x hassasiyetin akıcı ve dengeli hissedilmesi için temel kazanç.
  */
-export const GYRO_BASE_GAIN = 2.4;
+export const GYRO_BASE_GAIN = 2.0;
 
 export const DEFAULT_GYRO_FILTER: Readonly<GyroFilterParams> = {
-  // 120Hz–240Hz modern mobil sensörlerde ince nişanı yutmayan, el titremesini kesen ölü bölge
-  deadzoneRad: 0.00012,
-  smoothingAlpha: 0.68,
-  maxDeltaRad: 0.14,
+  // 60Hz–240Hz mobil sensörlerde ince nişanı bozmadan el titremesini kesen ölü bölge
+  deadzoneRad: 0.00015,
+  // Ani sıçrama ve el titremesini sönümleyen düşük geçişli (low-pass) yumuşatma
+  smoothingAlpha: 0.42,
+  maxDeltaRad: 0.12,
   invertX: false,
   invertY: false,
 };
@@ -66,7 +63,17 @@ export function normalizeScreenOrientationAngle(rawAngle: number): ScreenAngle {
 }
 
 /**
- * 360° sınır geçişlerinde (ör. 359° -> 1°) sıçrama olmaması için en kısa açı farkını [-180, 180] döndürür.
+ * Sensör örneği arasındaki dt değerini güvenli [0, MAX_GYRO_DT_SECONDS (0.05s)] aralığına kırpar.
+ */
+export function clampGyroDeltaSeconds(dtSeconds: number): number {
+  if (!Number.isFinite(dtSeconds) || dtSeconds <= 0) {
+    return 0;
+  }
+  return Math.min(MAX_GYRO_DT_SECONDS, dtSeconds);
+}
+
+/**
+ * 0/360° sınır geçişlerinde (ör. 359° -> 1°) sıçrama olmaması için en kısa açı farkını [-180, 180] döndürür.
  */
 export function wrapAngleDeltaDeg(currentDeg: number, previousDeg: number): number {
   if (!Number.isFinite(currentDeg) || !Number.isFinite(previousDeg)) {
@@ -83,7 +90,7 @@ export function wrapAngleDeltaDeg(currentDeg: number, previousDeg: number): numb
 
 /**
  * W3C DeviceOrientation Euler açılarını (Z-X'-Y'' intrinsic: alpha, beta, gamma derece)
- * gimbal-lock'suz birim kuaterniyona dönüştürür.
+ * gimbal-lock ve 0/360 sarma sıçraması olmadan birim kuaterniyona dönüştürür.
  */
 export function deviceOrientationToQuaternion(
   alphaDeg: number,
@@ -113,12 +120,12 @@ export function deviceOrientationToQuaternion(
 
 /**
  * İki ardışık yönelim kuaterniyonundan cihaz yerel eksenlerindeki (X=beta, Y=gamma, Z=alpha)
- * gimbal-lock'suz açısal değişimi (derece) ve Dünya Yukarı vektörünü hesaplar.
+ * gimbal-lock'suz ve 0/360 sarmalı açısal değişimi (derece) hesaplar.
  */
 export function computeQuaternionLocalDeltaDeg(
   prev: Readonly<Quaternion4>,
   curr: Readonly<Quaternion4>,
-): { dBetaDeg: number; dGammaDeg: number; dAlphaDeg: number; worldUpInDevice: GravityVector } {
+): { dBetaDeg: number; dGammaDeg: number; dAlphaDeg: number } {
   // qRel = conj(prev) * curr
   let rx = prev.w * curr.x - prev.x * curr.w - prev.y * curr.z + prev.z * curr.y;
   let ry = prev.w * curr.y + prev.x * curr.z - prev.y * curr.w - prev.z * curr.x;
@@ -134,106 +141,61 @@ export function computeQuaternionLocalDeltaDeg(
   }
 
   const vecLen = Math.hypot(rx, ry, rz);
-  let dBetaDeg = 0;
-  let dGammaDeg = 0;
-  let dAlphaDeg = 0;
-  if (vecLen > 1e-8) {
-    const angleDeg = (2 * Math.atan2(vecLen, Math.min(1, rw))) / DEG_TO_RAD;
-    const scale = angleDeg / vecLen;
-    dBetaDeg = rx * scale;
-    dGammaDeg = ry * scale;
-    dAlphaDeg = rz * scale;
+  if (vecLen <= 1e-8) {
+    return { dBetaDeg: 0, dGammaDeg: 0, dAlphaDeg: 0 };
   }
 
-  // Dünya +Z (yukarı) ekseninin cihaz koordinatlarındaki izdüşümü: conj(curr) * (0,0,1) * curr
-  const gx = 2 * (curr.x * curr.z - curr.w * curr.y) * 9.81;
-  const gy = 2 * (curr.y * curr.z + curr.w * curr.x) * 9.81;
-  const gz = (1 - 2 * (curr.x * curr.x + curr.y * curr.y)) * 9.81;
-
+  const angleDeg = (2 * Math.atan2(vecLen, Math.min(1, rw))) / DEG_TO_RAD;
+  const scale = angleDeg / vecLen;
   return {
-    dBetaDeg,
-    dGammaDeg,
-    dAlphaDeg,
-    worldUpInDevice: { x: gx, y: gy, z: gz },
+    dBetaDeg: rx * scale,
+    dGammaDeg: ry * scale,
+    dAlphaDeg: rz * scale,
   };
 }
 
 /**
- * DeviceMotionEvent.rotationRate (deg/s) ve dt (saniye) verisini ekran yönüne ve telefon eğimine göre
- * kamera yaw (+ sağa) ve pitch (+ aşağı, - yukarı; Babylon sol-el) radyan deltasına dönüştürür.
+ * W3C DeviceMotionEvent.rotationRate (beta = X ekseni, gamma = Y ekseni, alpha = Z ekseni; deg/s)
+ * değerlerini screen.orientation.angle (0 / 90 / 180 / 270) açısına göre saf ekran eksenli
+ * Babylon.js kamera yaw (+ sağa) ve pitch (- yukarı, + aşağı) radyan deltasına eşler.
  *
- * - Telefon dik tutulduğunda yatay dönüş (yaw) ekranın yukarı ekseninden gelir.
- * - Telefon elde 30°–60° eğik veya düz tutulduğunda Z ekseni (alpha) bileşeni yerçekimi açısıyla
- *   doğal biçimde harmanlanır; hem Android (+g) hem iOS (-g) ivme işaretleriyle tam uyumludur.
+ * Ekran baz vektörleri (W3C sağ el kuralı; Z ekrandan kullanıcıya doğru, roll=alpha hariç tutulur):
+ * - 0°   (Dikey normal)  : ScreenRight = +X, ScreenUp = +Y -> yaw = -gamma, pitch = -beta
+ * - 90°  (Yatay sol CCW) : ScreenRight = -Y, ScreenUp = +X -> yaw = -beta,  pitch = +gamma
+ * - 180° (Dikey ters)    : ScreenRight = -X, ScreenUp = -Y -> yaw = +gamma, pitch = +beta
+ * - 270° (Yatay sağ CW)  : ScreenRight = +Y, ScreenUp = -X -> yaw = +beta,  pitch = -gamma
  */
 export function mapRotationRateToCameraDelta(
   betaDegPerSec: number,
   gammaDegPerSec: number,
   dtSeconds: number,
   screenAngle: ScreenAngle,
-  alphaDegPerSec: number = 0,
-  gravity?: Readonly<GravityVector>,
+  _alphaDegPerSec: number = 0,
 ): GyroAxisDelta {
-  const dt = Number.isFinite(dtSeconds) ? Math.max(0, Math.min(0.1, dtSeconds)) : 0;
+  const dt = clampGyroDeltaSeconds(dtSeconds);
   const beta = Number.isFinite(betaDegPerSec) ? betaDegPerSec : 0;
   const gamma = Number.isFinite(gammaDegPerSec) ? gammaDegPerSec : 0;
-  const alpha = Number.isFinite(alphaDegPerSec) ? alphaDegPerSec : 0;
 
-  // Ekranın yukarı (up) eksenindeki açısal hız ve yerçekimi bileşeni + pitch ekseni
-  let upRate = 0;
+  let yawDegPerSec = 0;
   let pitchDegPerSec = 0;
-  let gUp = 0;
 
   switch (screenAngle) {
     case 0:
-      // Dikey normal tutuş: +Y yukarı, +X sağ
-      upRate = gamma;
+      yawDegPerSec = -gamma;
       pitchDegPerSec = -beta;
-      gUp = gravity ? gravity.y : 0;
       break;
     case 90:
-      // Yatay sol (90° CCW): +X yukarı, +Y sol
-      upRate = beta;
+      yawDegPerSec = -beta;
       pitchDegPerSec = gamma;
-      gUp = gravity ? gravity.x : 0;
       break;
     case 180:
-      // Dikey ters tutuş: -Y yukarı
-      upRate = -gamma;
+      yawDegPerSec = gamma;
       pitchDegPerSec = beta;
-      gUp = gravity ? -gravity.y : 0;
       break;
     case 270:
-      // Yatay sağ (270° / -90° CW): -X yukarı, +Y sağ
-      upRate = -beta;
+      yawDegPerSec = beta;
       pitchDegPerSec = -gamma;
-      gUp = gravity ? -gravity.x : 0;
       break;
-  }
-
-  let yawDegPerSec = -upRate;
-  if (alpha !== 0 || gravity !== undefined) {
-    if (
-      gravity &&
-      Number.isFinite(gravity.x) &&
-      Number.isFinite(gravity.y) &&
-      Number.isFinite(gravity.z)
-    ) {
-      const gz = gravity.z;
-      const planeLen = Math.hypot(gUp, gz);
-      if (planeLen > 1.0) {
-        const cosTilt = Math.abs(gUp) / planeLen;
-        // Android (+g) ve iOS (-g) işaret farkından bağımsız olarak ekran yukarı/aşağı yönünü koru
-        const sameSign = Math.abs(gUp) < 0.8 ? 1 : gUp * gz >= 0 ? 1 : -1;
-        const sinTilt = (Math.abs(gz) / planeLen) * sameSign;
-        yawDegPerSec = -(upRate * cosTilt + alpha * sinTilt);
-      } else {
-        yawDegPerSec = -(upRate * 0.78 + alpha * 0.62);
-      }
-    } else if (alpha !== 0) {
-      // Yerçekimi verisi yoksa elde doğal ~40° eğik tutuş karışımı kullan
-      yawDegPerSec = -(upRate * 0.78 + alpha * 0.62);
-    }
   }
 
   return {
@@ -243,8 +205,8 @@ export function mapRotationRateToCameraDelta(
 }
 
 /**
- * DeviceOrientationEvent (alpha, beta, gamma derece) ardışık açı farklarını ekran yönüne göre
- * kamera yaw/pitch radyan deltasına dönüştürür (basit Euler yardımcısı).
+ * DeviceOrientationEvent (alpha, beta, gamma derece) ardışık açı farklarını 0/360 sarma sonrası
+ * ekran yönüne (0 / 90 / 180 / 270) göre kamera yaw (+ sağa) ve pitch (- yukarı) deltasına eşler.
  */
 export function mapOrientationDeltaToCameraDelta(
   dAlphaDeg: number,
@@ -256,6 +218,7 @@ export function mapOrientationDeltaToCameraDelta(
   const db = Number.isFinite(dBetaDeg) ? dBetaDeg : 0;
   const dg = Number.isFinite(dGammaDeg) ? dGammaDeg : 0;
 
+  // Yatay pusula ekseni (-dAlpha = sağa dönüş), pitch ise ekran açısına göre beta/gamma eşlemesi
   const yawDeg = -da;
   let pitchDeg = 0;
 

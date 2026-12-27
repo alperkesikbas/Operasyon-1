@@ -1,13 +1,13 @@
 import { GyroSettings } from '../settings/settingsStore';
 import {
   DEFAULT_GYRO_FILTER,
-  DEG_TO_RAD,
   GYRO_BASE_GAIN,
-  GravityVector,
   GyroAxisDelta,
   GyroFilterState,
+  MAX_GYRO_DT_SECONDS,
   Quaternion4,
   ScreenAngle,
+  clampGyroDeltaSeconds,
   computeQuaternionLocalDeltaDeg,
   deviceOrientationToQuaternion,
   filterGyroDelta,
@@ -48,20 +48,6 @@ interface DeviceOrientationEventWithPermission {
   requestPermission?: PermissionFn;
 }
 
-interface GenericGyroscopeLike {
-  readonly x?: number | null;
-  readonly y?: number | null;
-  readonly z?: number | null;
-  addEventListener(type: 'reading' | 'error', listener: () => void): void;
-  removeEventListener(type: 'reading' | 'error', listener: () => void): void;
-  start(): void;
-  stop(): void;
-}
-
-interface GenericGyroscopeCtor {
-  new (options?: { frequency?: number }): GenericGyroscopeLike;
-}
-
 export type GyroStatusListener = (status: GyroStatus) => void;
 export type GyroDiagnosticsListener = (diag: GyroDiagnostics) => void;
 
@@ -71,12 +57,12 @@ export interface GyroControllerOptions {
 }
 
 /**
- * Mobil cihazlar için çok-kaynaklı yerel Web API jiroskop nişan kontrolcüsü:
- * 1) Birincil: DeviceMotionEvent.rotationRate (alpha/beta/gamma + yerçekimi eğim telafisi)
- * 2) Yedek 1: W3C Generic Sensor Gyroscope API (Chrome Android)
- * 3) Yedek 2: DeviceOrientationEvent kuaterniyon farkı (gimbal-lock'suz, 90°/270° yatayda güvenli)
+ * Mobil cihazlar için yerel Web API tabanlı jiroskop nişan kontrolcüsü:
+ * 1) Birincil: DeviceMotionEvent.rotationRate (beta/gamma saf ekran eksenli dönüşüm, dt <= 0.05s)
+ * 2) Yedek (fallback): rotationRate boş/null ise DeviceOrientationEvent 3B kuaterniyon yerel
+ *    açı farkı (0/360 sarma + gimbal-lock korumalı, aynı ekran açısı eşlemesi)
  *
- * Ayarlar paneli açıkken (paused) kamera döndürmez ama sensör akışını algılamaya devam eder.
+ * Mevcut X Ters / Y Ters, hassasiyet ve ADS çarpanı bu düzeltilmiş eksenlerin üzerine uygulanır.
  */
 export class GyroController {
   private readonly isTouchDevice: boolean;
@@ -98,49 +84,29 @@ export class GyroController {
   private listening = false;
   private paused = false;
   private hasRotationRateData = false;
-  private hasGenericGyroData = false;
   private hasAnySensorData = false;
   private sensorProbeTimer: number | null = null;
   private lastMotionTimestampMs = 0;
-  private lastGenericTimestampMs = 0;
-  private lastGravity: GravityVector | undefined = undefined;
   private lastOrientQuat: Quaternion4 | null = null;
-  private genericGyro: GenericGyroscopeLike | null = null;
   private pendingYawRad = 0;
   private pendingPitchRad = 0;
   private disposed = false;
 
   private readonly onDeviceMotionBound: (event: DeviceMotionEvent) => void;
   private readonly onDeviceOrientationBound: (event: DeviceOrientationEvent) => void;
-  private readonly onGenericReadingBound: () => void;
-  private readonly onGenericErrorBound: () => void;
   private readonly onOrientationChangeBound: () => void;
 
   constructor(options: GyroControllerOptions = {}) {
     this.isTouchDevice = options.isTouchDevice ?? false;
 
     this.onOrientationChangeBound = () => {
-      // Ekran yönü değişince kuaterniyon ve filtre başlangıcını temizle
+      // Yatay sol (90) <-> yatay sağ (270) geçişinde eski filtre/kuaterniyon artığını sıfırla
       this.resetAccumulators();
     };
 
     this.onDeviceMotionBound = (event: DeviceMotionEvent) => {
       if (this.disposed) {
         return;
-      }
-
-      // Yerçekimi vektörünü her zaman güncelle (eğimli el tutuşunda yaw/alpha harmanı için)
-      const accG = event.accelerationIncludingGravity;
-      if (
-        accG &&
-        typeof accG.x === 'number' &&
-        typeof accG.y === 'number' &&
-        typeof accG.z === 'number' &&
-        Number.isFinite(accG.x) &&
-        Number.isFinite(accG.y) &&
-        Number.isFinite(accG.z)
-      ) {
-        this.lastGravity = { x: accG.x, y: accG.y, z: accG.z };
       }
 
       const rate = event.rotationRate;
@@ -163,85 +129,31 @@ export class GyroController {
       let dtSeconds = 0.016;
       if (this.lastMotionTimestampMs > 0) {
         const measuredDt = (nowMs - this.lastMotionTimestampMs) / 1000;
-        if (Number.isFinite(measuredDt) && measuredDt >= 0.002 && measuredDt <= 0.08) {
-          dtSeconds = measuredDt;
+        if (Number.isFinite(measuredDt) && measuredDt > 0) {
+          dtSeconds = clampGyroDeltaSeconds(measuredDt);
         }
       } else if (
         typeof event.interval === 'number' &&
         Number.isFinite(event.interval) &&
         event.interval > 0
       ) {
-        dtSeconds = event.interval > 1 ? event.interval / 1000 : event.interval;
+        const rawIntervalSec = event.interval > 1 ? event.interval / 1000 : event.interval;
+        dtSeconds = clampGyroDeltaSeconds(rawIntervalSec);
       }
       this.lastMotionTimestampMs = nowMs;
 
       // Ayarlar paneli açıkken yalnızca sensör akışını doğrula, kameraya delta ekleme
-      if (this.paused) {
+      if (this.paused || dtSeconds <= 0) {
         return;
       }
 
       const angle = this.readScreenOrientationAngle();
-      const raw = mapRotationRateToCameraDelta(
-        beta,
-        gamma,
-        dtSeconds,
-        angle,
-        alpha,
-        this.lastGravity,
-      );
+      const raw = mapRotationRateToCameraDelta(beta, gamma, dtSeconds, angle, alpha);
       this.accumulateFiltered(raw);
-    };
-
-    this.onGenericReadingBound = () => {
-      if (this.disposed || this.hasRotationRateData || !this.genericGyro) {
-        return;
-      }
-      const gx = this.genericGyro.x;
-      const gy = this.genericGyro.y;
-      const gz = this.genericGyro.z;
-      if (typeof gx !== 'number' || typeof gy !== 'number' || typeof gz !== 'number') {
-        return;
-      }
-
-      this.hasGenericGyroData = true;
-      this.markSensorDataReceived('gyroscope_api');
-
-      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      let dtSeconds = 0.016;
-      if (this.lastGenericTimestampMs > 0) {
-        const measuredDt = (nowMs - this.lastGenericTimestampMs) / 1000;
-        if (Number.isFinite(measuredDt) && measuredDt >= 0.002 && measuredDt <= 0.08) {
-          dtSeconds = measuredDt;
-        }
-      }
-      this.lastGenericTimestampMs = nowMs;
-
-      if (this.paused) {
-        return;
-      }
-
-      // Generic Sensor API Gyroscope değerleri rad/s cinsindendir -> deg/s'ye çevir
-      const betaDeg = gx / DEG_TO_RAD;
-      const gammaDeg = gy / DEG_TO_RAD;
-      const alphaDeg = gz / DEG_TO_RAD;
-      const angle = this.readScreenOrientationAngle();
-      const raw = mapRotationRateToCameraDelta(
-        betaDeg,
-        gammaDeg,
-        dtSeconds,
-        angle,
-        alphaDeg,
-        this.lastGravity,
-      );
-      this.accumulateFiltered(raw);
-    };
-
-    this.onGenericErrorBound = () => {
-      this.stopGenericGyroscope();
     };
 
     this.onDeviceOrientationBound = (event: DeviceOrientationEvent) => {
-      if (this.disposed || this.hasRotationRateData || this.hasGenericGyroData) {
+      if (this.disposed || this.hasRotationRateData) {
         return;
       }
       if (event.alpha === null && event.beta === null && event.gamma === null) {
@@ -263,21 +175,21 @@ export class GyroController {
         return;
       }
 
-      // Gimbal-lock'suz 3B kuaterniyon yerel açısal değişimi (90°/270° yatayda sıfır takılma)
-      const { dBetaDeg, dGammaDeg, dAlphaDeg, worldUpInDevice } = computeQuaternionLocalDeltaDeg(
+      // 0/360 sarma + gimbal-lock korumalı yerel açı farkını (deg) aynı ekran açısı eşlemesinden geçir
+      const { dBetaDeg, dGammaDeg, dAlphaDeg } = computeQuaternionLocalDeltaDeg(
         this.lastOrientQuat,
         currQuat,
       );
       this.lastOrientQuat = currQuat;
 
       const angle = this.readScreenOrientationAngle();
+      // Delta zaten açı farkı olduğu için dt=1 yerine 0.05s sınırı içine düşmeyecek ölçekle doğrudan çevir
       const raw = mapRotationRateToCameraDelta(
-        dBetaDeg,
-        dGammaDeg,
-        1.0,
+        dBetaDeg / MAX_GYRO_DT_SECONDS,
+        dGammaDeg / MAX_GYRO_DT_SECONDS,
+        MAX_GYRO_DT_SECONDS,
         angle,
-        dAlphaDeg,
-        this.lastGravity ?? worldUpInDevice,
+        dAlphaDeg / MAX_GYRO_DT_SECONDS,
       );
       this.accumulateFiltered(raw);
     };
@@ -350,7 +262,6 @@ export class GyroController {
     }
 
     if (!this.isSecureEnvironment()) {
-      // Bazı Android WebView/tarayıcılarda HTTP üzerinde yine de olay akabilir; kontrol et
       this.attachListeners();
       this.setStatus('https_required');
       return this.status;
@@ -458,7 +369,6 @@ export class GyroController {
     }
 
     if (!this.isSecureEnvironment()) {
-      // HTTP üzerinde tarayıcı sensör verisi gönderiyorsa çalışmasına izin ver; aksi halde HTTPS uyarısı ver
       this.attachListeners();
       this.setStatus(this.hasAnySensorData ? 'active' : 'https_required');
       return;
@@ -525,7 +435,7 @@ export class GyroController {
     window.addEventListener('devicemotion', this.onDeviceMotionBound, { passive: true });
     window.addEventListener('deviceorientation', this.onDeviceOrientationBound, { passive: true });
     window.addEventListener('orientationchange', this.onOrientationChangeBound, { passive: true });
-    this.startGenericGyroscope();
+    window.screen?.orientation?.addEventListener?.('change', this.onOrientationChangeBound);
   }
 
   private detachListeners(): void {
@@ -536,41 +446,8 @@ export class GyroController {
     window.removeEventListener('devicemotion', this.onDeviceMotionBound);
     window.removeEventListener('deviceorientation', this.onDeviceOrientationBound);
     window.removeEventListener('orientationchange', this.onOrientationChangeBound);
-    this.stopGenericGyroscope();
+    window.screen?.orientation?.removeEventListener?.('change', this.onOrientationChangeBound);
     this.resetAccumulators();
-  }
-
-  private startGenericGyroscope(): void {
-    if (this.genericGyro || typeof window === 'undefined' || !this.isSecureEnvironment()) {
-      return;
-    }
-    const GyroCtor = (window as Window & { Gyroscope?: GenericGyroscopeCtor }).Gyroscope;
-    if (typeof GyroCtor !== 'function') {
-      return;
-    }
-    try {
-      const sensor = new GyroCtor({ frequency: 60 });
-      sensor.addEventListener('reading', this.onGenericReadingBound);
-      sensor.addEventListener('error', this.onGenericErrorBound);
-      sensor.start();
-      this.genericGyro = sensor;
-    } catch {
-      this.genericGyro = null;
-    }
-  }
-
-  private stopGenericGyroscope(): void {
-    if (!this.genericGyro) {
-      return;
-    }
-    try {
-      this.genericGyro.removeEventListener('reading', this.onGenericReadingBound);
-      this.genericGyro.removeEventListener('error', this.onGenericErrorBound);
-      this.genericGyro.stop();
-    } catch {
-      // Sensör zaten durmuş olabilir
-    }
-    this.genericGyro = null;
   }
 
   private resetAccumulators(): void {
@@ -579,7 +456,6 @@ export class GyroController {
     this.filterState.smoothYaw = 0;
     this.filterState.smoothPitch = 0;
     this.lastMotionTimestampMs = 0;
-    this.lastGenericTimestampMs = 0;
     this.lastOrientQuat = null;
   }
 
@@ -594,12 +470,9 @@ export class GyroController {
     if (typeof window === 'undefined') {
       return false;
     }
-    const hasGeneric =
-      typeof (window as Window & { Gyroscope?: unknown }).Gyroscope === 'function';
     return (
       typeof window.DeviceMotionEvent !== 'undefined' ||
-      typeof window.DeviceOrientationEvent !== 'undefined' ||
-      hasGeneric
+      typeof window.DeviceOrientationEvent !== 'undefined'
     );
   }
 

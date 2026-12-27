@@ -3,6 +3,8 @@ import {
   DEFAULT_GYRO_FILTER,
   DEG_TO_RAD,
   GyroFilterState,
+  MAX_GYRO_DT_SECONDS,
+  clampGyroDeltaSeconds,
   computeQuaternionLocalDeltaDeg,
   deviceOrientationToQuaternion,
   filterGyroDelta,
@@ -13,7 +15,7 @@ import {
 } from '../../src/input/GyroMath';
 import { SETTINGS_LIMITS, sanitizeSettings } from '../../src/settings/settingsStore';
 
-describe('GyroMath — Eksen Dönüşü (0/90/270), Deadzone, Clamp ve Invert', () => {
+describe('GyroMath — Eksen Dönüşü (0/90/180/270), dt Clamp, Deadzone ve Invert', () => {
   it('ekran dönüş açılarını (0, 90, 180, 270, -90) doğru normalize eder ve eksenleri eşler', () => {
     expect(normalizeScreenOrientationAngle(0)).toBe(0);
     expect(normalizeScreenOrientationAngle(90)).toBe(90);
@@ -21,27 +23,51 @@ describe('GyroMath — Eksen Dönüşü (0/90/270), Deadzone, Clamp ve Invert', 
     expect(normalizeScreenOrientationAngle(-90)).toBe(270);
     expect(normalizeScreenOrientationAngle(180)).toBe(180);
 
-    // 0° (Dikey): beta -> -pitch, gamma -> -yaw
-    const p0 = mapRotationRateToCameraDelta(30, 60, 0.1, 0);
-    expect(p0.pitchRad).toBeCloseTo(-3 * DEG_TO_RAD, 6);
-    expect(p0.yawRad).toBeCloseTo(-6 * DEG_TO_RAD, 6);
+    // 0° (Dikey): sağa dönüş (gamma < 0) -> yaw +, yukarı kaldırma (beta > 0) -> pitch -
+    const p0 = mapRotationRateToCameraDelta(30, -60, 0.02, 0);
+    expect(p0.pitchRad).toBeCloseTo(-0.6 * DEG_TO_RAD, 6);
+    expect(p0.yawRad).toBeCloseTo(1.2 * DEG_TO_RAD, 6);
 
-    // 90° (Yatay sol): beta -> -yaw, gamma -> +pitch
-    const p90 = mapRotationRateToCameraDelta(30, 60, 0.1, 90);
-    expect(p90.yawRad).toBeCloseTo(-3 * DEG_TO_RAD, 6);
-    expect(p90.pitchRad).toBeCloseTo(6 * DEG_TO_RAD, 6);
+    // 90° (Yatay sol): sağa dönüş (beta < 0) -> yaw +, yukarı kaldırma (gamma < 0) -> pitch -
+    const p90 = mapRotationRateToCameraDelta(-40, -50, 0.02, 90);
+    expect(p90.yawRad).toBeCloseTo(0.8 * DEG_TO_RAD, 6);
+    expect(p90.pitchRad).toBeCloseTo(-1.0 * DEG_TO_RAD, 6);
 
-    // 270° / -90° (Yatay sağ): beta -> +yaw, gamma -> -pitch
-    const p270 = mapRotationRateToCameraDelta(30, 60, 0.1, 270);
-    expect(p270.yawRad).toBeCloseTo(3 * DEG_TO_RAD, 6);
-    expect(p270.pitchRad).toBeCloseTo(-6 * DEG_TO_RAD, 6);
+    // 270° / -90° (Yatay sağ): sağa dönüş (beta > 0) -> yaw +, yukarı kaldırma (gamma > 0) -> pitch -
+    const p270 = mapRotationRateToCameraDelta(40, 50, 0.02, 270);
+    expect(p270.yawRad).toBeCloseTo(0.8 * DEG_TO_RAD, 6);
+    expect(p270.pitchRad).toBeCloseTo(-1.0 * DEG_TO_RAD, 6);
 
-    // DeviceOrientation 360° sınır sarımı ve fallback eşlemesi
+    // İki yatay yön arasında aynı fiziksel hareket aynı kamera yönünü üretir, roll (alpha) yaw'a sızmaz
+    const p90WithRoll = mapRotationRateToCameraDelta(-40, -50, 0.02, 90, 120);
+    expect(p90WithRoll.yawRad).toBeCloseTo(p90.yawRad, 6);
+    expect(p90WithRoll.pitchRad).toBeCloseTo(p90.pitchRad, 6);
+
+    // 180° (Ters dikey): beta -> +pitch, gamma -> +yaw
+    const p180 = mapRotationRateToCameraDelta(-30, 60, 0.02, 180);
+    expect(p180.pitchRad).toBeCloseTo(-0.6 * DEG_TO_RAD, 6);
+    expect(p180.yawRad).toBeCloseTo(1.2 * DEG_TO_RAD, 6);
+
+    // DeviceOrientation 0/360 sınır sarımı ve fallback eşlemesi
     expect(wrapAngleDeltaDeg(2, 358)).toBeCloseTo(4, 6);
     expect(wrapAngleDeltaDeg(358, 2)).toBeCloseTo(-4, 6);
-    const orient90 = mapOrientationDeltaToCameraDelta(5, 0, 10, 90);
-    expect(orient90.yawRad).toBeCloseTo(-5 * DEG_TO_RAD, 6);
-    expect(orient90.pitchRad).toBeCloseTo(10 * DEG_TO_RAD, 6);
+    const orient90 = mapOrientationDeltaToCameraDelta(-5, 0, -10, 90);
+    expect(orient90.yawRad).toBeCloseTo(5 * DEG_TO_RAD, 6);
+    expect(orient90.pitchRad).toBeCloseTo(-10 * DEG_TO_RAD, 6);
+    const orient270 = mapOrientationDeltaToCameraDelta(-5, 0, 10, 270);
+    expect(orient270.yawRad).toBeCloseTo(5 * DEG_TO_RAD, 6);
+    expect(orient270.pitchRad).toBeCloseTo(-10 * DEG_TO_RAD, 6);
+  });
+
+  it('dt değerini 0.05s ile sınırlar ve geçersiz değerlerde 0 döndürür', () => {
+    expect(clampGyroDeltaSeconds(0.016)).toBeCloseTo(0.016, 6);
+    expect(clampGyroDeltaSeconds(0.25)).toBe(MAX_GYRO_DT_SECONDS);
+    expect(clampGyroDeltaSeconds(-0.1)).toBe(0);
+    expect(clampGyroDeltaSeconds(Number.NaN)).toBe(0);
+
+    // dt = 0.4s verilse bile 0.05s olarak sınırlandırılır
+    const clamped = mapRotationRateToCameraDelta(-100, 0, 0.4, 90);
+    expect(clamped.yawRad).toBeCloseTo(100 * MAX_GYRO_DT_SECONDS * DEG_TO_RAD, 6);
   });
 
   it('küçük el titremesini deadzone ile keser ve ani sıçramaları maxDeltaRad ile sınırlar', () => {
@@ -104,30 +130,44 @@ describe('GyroMath — Eksen Dönüşü (0/90/270), Deadzone, Clamp ve Invert', 
     expect(sanitized.gyro.invertY).toBe(false);
   });
 
-  it('yatay elde eğik tutuşta alpha (Z ekseni) + yerçekimi ile doğru yaw üretir (Android ve iOS uyumlu)', () => {
-    // 90° yatayda telefon 45° eğik tutulurken sağa 60 deg/s dönüş: beta = -42.426, alpha = -42.426
-    const rate = -60 * Math.SQRT1_2;
-    const androidGravity = { x: 6.93, y: 0, z: 6.93 };
-    const iosGravity = { x: -6.93, y: 0, z: -6.93 };
+  it('DeviceOrientation kuaterniyon fallback yatay 90° ve 270° yönlerinde 0/360 ve ±90° geçişlerinde tutarlı çalışır', () => {
+    // 90° yatayda sağa 10° dönüş (0° -> 350° sarma) -> yaw +, pitch ~0
+    const q90a = deviceOrientationToQuaternion(0, 0, -90);
+    const q90b = deviceOrientationToQuaternion(350, 0, -90);
+    const d90 = computeQuaternionLocalDeltaDeg(q90a, q90b);
+    const cam90 = mapRotationRateToCameraDelta(
+      d90.dBetaDeg / MAX_GYRO_DT_SECONDS,
+      d90.dGammaDeg / MAX_GYRO_DT_SECONDS,
+      MAX_GYRO_DT_SECONDS,
+      90,
+    );
+    expect(cam90.yawRad).toBeCloseTo(10 * DEG_TO_RAD, 4);
+    expect(cam90.pitchRad).toBeCloseTo(0, 4);
 
-    const androidDelta = mapRotationRateToCameraDelta(rate, 0, 0.1, 90, rate, androidGravity);
-    const iosDelta = mapRotationRateToCameraDelta(rate, 0, 0.1, 90, rate, iosGravity);
+    // 270° yatayda sağa 10° dönüş (0° -> 350° sarma) -> aynı şekilde yaw +, pitch ~0
+    const q270a = deviceOrientationToQuaternion(0, 0, 90);
+    const q270b = deviceOrientationToQuaternion(350, 0, 90);
+    const d270 = computeQuaternionLocalDeltaDeg(q270a, q270b);
+    const cam270 = mapRotationRateToCameraDelta(
+      d270.dBetaDeg / MAX_GYRO_DT_SECONDS,
+      d270.dGammaDeg / MAX_GYRO_DT_SECONDS,
+      MAX_GYRO_DT_SECONDS,
+      270,
+    );
+    expect(cam270.yawRad).toBeCloseTo(10 * DEG_TO_RAD, 4);
+    expect(cam270.pitchRad).toBeCloseTo(0, 4);
 
-    expect(androidDelta.yawRad).toBeCloseTo(6 * DEG_TO_RAD, 5);
-    expect(iosDelta.yawRad).toBeCloseTo(6 * DEG_TO_RAD, 5);
-
-    // Telefon masada düz yatarken (gX=0, gZ=+9.81) yatay dönüş tamamen alpha'dan gelir
-    const flatDelta = mapRotationRateToCameraDelta(0, 0, 0.1, 90, -50, { x: 0, y: 0, z: 9.81 });
-    expect(flatDelta.yawRad).toBeCloseTo(5 * DEG_TO_RAD, 5);
-  });
-
-  it('DeviceOrientation kuaterniyon farkı yatay dik tutuşta (±90° gamma) gimbal-lock sıçraması yapmaz', () => {
-    // Yatay dik tutuşta gamma -88° -> -92° geçerken W3C tarayıcılar gamma'yı +88°'ye sarıp alpha/beta'yı 180° çevirir
-    const q1 = deviceOrientationToQuaternion(10, 0, -88);
-    const q2 = deviceOrientationToQuaternion(190, 180, 88);
-    const delta = computeQuaternionLocalDeltaDeg(q1, q2);
-    // Toplam açısal değişim tam ~4° civarında yumuşak bir adım olmalı, asla 180° sıçramamalı
-    expect(Math.abs(delta.dGammaDeg)).toBeCloseTo(4, 3);
-    expect(Math.hypot(delta.dBetaDeg, delta.dGammaDeg, delta.dAlphaDeg)).toBeLessThan(4.5);
+    // 90° yatayda ±90° gamma eşiğinden yukarı eğim (-88° -> -92° = 190/180/+88) -> pitch - (yukarı), 180° sıçrama yok
+    const qPitch1 = deviceOrientationToQuaternion(10, 0, -88);
+    const qPitch2 = deviceOrientationToQuaternion(190, 180, 88);
+    const dPitch = computeQuaternionLocalDeltaDeg(qPitch1, qPitch2);
+    const camPitch = mapRotationRateToCameraDelta(
+      dPitch.dBetaDeg / MAX_GYRO_DT_SECONDS,
+      dPitch.dGammaDeg / MAX_GYRO_DT_SECONDS,
+      MAX_GYRO_DT_SECONDS,
+      90,
+    );
+    expect(camPitch.pitchRad).toBeCloseTo(-4 * DEG_TO_RAD, 3);
+    expect(Math.abs(camPitch.yawRad)).toBeLessThan(0.01);
   });
 });
