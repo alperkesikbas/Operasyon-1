@@ -112,19 +112,19 @@ export class WeaponView {
     // 1) Kameraya bağlı, yalnızca viewmodel mesh'lerine etki eden özel dolgu + kenar (rim) ışıkları
     this.vmFillLight = new PointLight('vm-fill-light', new Vector3(-0.34, 0.52, 0.16), scene);
     this.vmFillLight.parent = camera;
-    this.vmFillLight.diffuse = new Color3(1.0, 0.97, 0.92);
-    this.vmFillLight.specular = new Color3(0.82, 0.85, 0.9);
+    this.vmFillLight.diffuse = new Color3(0.94, 0.97, 1.0);
+    this.vmFillLight.specular = new Color3(0.76, 0.82, 0.9);
     this.vmFillLight.range = 4.5;
-    this.vmFillLight.intensity = 1.45;
+    this.vmFillLight.intensity = 1.4;
 
     this.vmRimLight = new PointLight('vm-rim-light', new Vector3(0.56, 0.34, 0.98), scene);
     this.vmRimLight.parent = camera;
     this.vmRimLight.diffuse = new Color3(0.76, 0.88, 1.0);
-    this.vmRimLight.specular = new Color3(0.9, 0.95, 1.0);
+    this.vmRimLight.specular = new Color3(0.85, 0.92, 1.0);
     this.vmRimLight.range = 4.8;
-    this.vmRimLight.intensity = 1.15;
+    this.vmRimLight.intensity = 1.1;
 
-    // 2) Orta-koyu antrasit çelikler, ceviz ahşap, zeytin AWP gövdesi ve CS2 mat kol/eldiven PBR'leri
+    // 2) Orta-koyu antrasit çelikler, AK-47M soğuk antrasit çelikleri, ceviz ahşap ve CS2 kol/eldiven PBR'leri
     const gunMetal = this.createBrushedGunmetalPbr(
       'vm-gunmetal',
       scene,
@@ -149,6 +149,33 @@ export class WeaponView {
       0.34,
       0.78,
     );
+
+    // AK-47M için nötr-soğuk koyu antrasit/gunmetal çelikler (kahverengi/bakır yansıma kırıldı, oluksuz mat-saten)
+    const akDustSteel = this.createAkColdSteelPbr(
+      'vm-ak-dust-steel',
+      scene,
+      '#20252d',
+      0.48,
+      0.48,
+      0.3,
+    );
+    const akDarkSteel = this.createAkColdSteelPbr(
+      'vm-ak-dark-steel',
+      scene,
+      '#171b21',
+      0.42,
+      0.52,
+      0.26,
+    );
+    const akBoltSteel = this.createAkColdSteelPbr(
+      'vm-ak-bolt-steel',
+      scene,
+      '#2c323b',
+      0.52,
+      0.42,
+      0.34,
+    );
+
     const brightBlade = this.createBrushedGunmetalPbr(
       'vm-blade-steel',
       scene,
@@ -168,6 +195,7 @@ export class WeaponView {
       1.25,
     );
     const akWood = this.createWalnutWoodPbr('vm-ak-walnut', scene);
+    const akGripBakelite = this.createStippledPolymerPbr('vm-ak-grip-bakelite', scene, '#35201e');
 
     // Tüm silahlarda ortak CS2 kırışık mat zeytin-antrasit kol + bilek kıvrımı + etli koyu taktik eldiven
     const sleeveMat = this.createCs2SleevePbr('vm-cs2-sleeve', scene, '#252b24');
@@ -211,10 +239,11 @@ export class WeaponView {
     // 4) 4 silahın CS2 oran, hiza ve kol/eldiven kurulumu
     this.buildRifleModel(
       scene,
-      gunMetal,
-      darkSteel,
-      satinSteel,
+      akDustSteel,
+      akDarkSteel,
+      akBoltSteel,
       akWood,
+      akGripBakelite,
       gloveMat,
       glovePad,
       sleeveMat,
@@ -553,7 +582,7 @@ export class WeaponView {
   }
 
   // --------------------------------------------------------------------------
-  // 1) AK-47M — ~20m crosshair hizalı, antrasit çelik + koyu ceviz + CS2 kollar
+  // 1) AK-47M — Referans uyumlu soğuk koyu antrasit çelik + sıcak ceviz + CS2 T-kolu
   // --------------------------------------------------------------------------
   private buildRifleModel(
     scene: Scene,
@@ -561,6 +590,7 @@ export class WeaponView {
     darkSteel: PBRMaterial,
     satinSteel: PBRMaterial,
     akWood: PBRMaterial,
+    gripMat: PBRMaterial,
     gloveMat: PBRMaterial,
     glovePad: PBRMaterial,
     sleeveMat: PBRMaterial,
@@ -575,7 +605,7 @@ export class WeaponView {
       stanceRot,
     );
 
-    // Ana çelik gövde (stamped receiver), nervürlü üst kapak ve saten çelik sürgü
+    // Ana çelik gövde (stamped receiver), pürüzsüz soğuk antrasit üst kapak ve saten sürgü
     this.addBox(
       'ak-receiver',
       scene,
@@ -591,35 +621,36 @@ export class WeaponView {
       scene,
       weaponNode,
       0.05,
-      0.285,
+      0.282,
       0,
-      0.028,
-      -0.02,
+      0.027,
+      -0.022,
       gunMetal,
-      14,
+      16,
     );
-    dustCover.scaling.set(1.02, 1.0, 0.88);
-    for (const rz of [-0.095, -0.035, 0.025]) {
+    dustCover.scaling.set(1.02, 1.0, 0.86);
+    // Referans görseldeki gibi çok ince preslenmiş üst kapak nervürleri (ahşap şeridi hissi vermez)
+    for (const rz of [-0.092, -0.032, 0.028]) {
       const rib = this.addBarrel(
         `ak-rib-${rz}`,
         scene,
         weaponNode,
-        0.0515,
-        0.009,
+        0.0504,
+        0.005,
         0,
-        0.029,
+        0.028,
         rz,
-        darkSteel,
-        12,
+        gunMetal,
+        14,
       );
-      rib.scaling.set(1.02, 1.0, 0.88);
+      rib.scaling.set(1.02, 1.0, 0.86);
     }
 
     this.addBox(
       'ak-bolt-carrier',
       scene,
       weaponNode,
-      { w: 0.013, h: 0.018, d: 0.11 },
+      { w: 0.013, h: 0.017, d: 0.11 },
       0.025,
       0.02,
       0.06,
@@ -641,10 +672,10 @@ export class WeaponView {
       'ak-selector',
       scene,
       weaponNode,
-      { w: 0.007, h: 0.014, d: 0.075 },
+      { w: 0.007, h: 0.013, d: 0.09 },
       0.029,
-      0.002,
-      -0.03,
+      0.004,
+      -0.025,
       gunMetal,
     );
 
@@ -795,22 +826,22 @@ export class WeaponView {
       darkSteel,
     );
 
-    // Dolgun kavisli AK-47 muz şarjörü + alt taban plakası
+    // Dolgun kavisli çelik AK-47 muz şarjörü + yan pres kaburgaları + alt taban plakası
     const magProfile: Vector3[] = [
-      new Vector3(-0.019, -0.035, 0),
-      new Vector3(0.019, -0.035, 0),
+      new Vector3(-0.0185, -0.035, 0),
+      new Vector3(0.0185, -0.035, 0),
       new Vector3(0.021, 0, 0),
-      new Vector3(0.019, 0.035, 0),
-      new Vector3(-0.019, 0.035, 0),
+      new Vector3(0.0185, 0.035, 0),
+      new Vector3(-0.0185, 0.035, 0),
       new Vector3(-0.021, 0, 0),
-      new Vector3(-0.019, -0.035, 0),
+      new Vector3(-0.0185, -0.035, 0),
     ];
     const magPath: Vector3[] = [
       new Vector3(0, -0.02, 0.082),
-      new Vector3(0, -0.07, 0.09),
-      new Vector3(0, -0.125, 0.106),
-      new Vector3(0, -0.178, 0.132),
-      new Vector3(0, -0.228, 0.168),
+      new Vector3(0, -0.072, 0.09),
+      new Vector3(0, -0.128, 0.107),
+      new Vector3(0, -0.182, 0.135),
+      new Vector3(0, -0.232, 0.172),
     ];
     const curvedMag = MeshBuilder.ExtrudeShape(
       'ak-curved-mag',
@@ -824,19 +855,37 @@ export class WeaponView {
     );
     this.registerLitMesh(curvedMag, weaponNode, darkSteel);
 
+    // Referans görseldeki şarjör yan pres olukları (ince kavisli şeritler)
+    for (const side of [-1, 1]) {
+      const magRib = MeshBuilder.CreateTube(
+        `ak-mag-rib-${side}`,
+        {
+          path: [
+            new Vector3(side * 0.0205, -0.035, 0.085),
+            new Vector3(side * 0.0205, -0.128, 0.108),
+            new Vector3(side * 0.0205, -0.215, 0.16),
+          ],
+          radius: 0.0028,
+          tessellation: 6,
+        },
+        scene,
+      );
+      this.registerLitMesh(magRib, weaponNode, gunMetal);
+    }
+
     const magFloor = this.addBox(
       'ak-mag-floorplate',
       scene,
       weaponNode,
       { w: 0.042, h: 0.012, d: 0.076 },
       0,
-      -0.23,
-      0.17,
+      -0.234,
+      0.174,
       gunMetal,
     );
     magFloor.rotation.x = 0.52;
 
-    // Ceviz dipçik + dipçik tabanı + kabza + tetik korkuluğu
+    // Sıcak ceviz dipçik + çelik dipçik tabanı + askı halkası + koyu bakalit kabza + tetik korkuluğu
     const stock = this.addCapsule(
       'ak-stock',
       scene,
@@ -860,6 +909,15 @@ export class WeaponView {
       -0.402,
       darkSteel,
     );
+    const slingLoop = MeshBuilder.CreateTorus(
+      'ak-sling-loop',
+      { diameter: 0.024, thickness: 0.004, tessellation: 10 },
+      scene,
+    );
+    slingLoop.position.set(0, -0.074, -0.355);
+    slingLoop.rotation.y = Math.PI / 2;
+    this.registerLitMesh(slingLoop, weaponNode, gunMetal);
+
     const grip = this.addCapsule(
       'ak-grip',
       scene,
@@ -869,7 +927,7 @@ export class WeaponView {
       0,
       -0.082,
       -0.095,
-      akWood,
+      gripMat,
     );
     grip.rotation.x = -0.28;
     grip.scaling.set(0.84, 1.0, 1.18);
@@ -884,46 +942,46 @@ export class WeaponView {
       darkSteel,
     );
 
-    // CS2 tarzı sol-alt ve sağ-alt köşelerden uzanan dolgun, kıvrımlı kollar + etli eldiven
+    // CS2 T-kolu tarzı kalın, dirsekten bileğe incelen sol alt köşe kolu + kundağı kavrayan eldiven
     this.buildTwoArms(
       scene,
       armsNode,
       'ak',
       {
-        wrist: new Vector3(-0.042, -0.044, 0.215),
-        elbow: new Vector3(-0.46, -0.195, -0.08),
-        midBend: new Vector3(-0.032, -0.032, 0.028),
-        palmPos: new Vector3(-0.018, -0.038, 0.27),
-        palmSize: { w: 0.082, h: 0.05, d: 0.098 },
-        palmRot: new Vector3(0.1, 0.14, -0.26),
-        knucklePos: new Vector3(-0.046, -0.024, 0.274),
-        knuckleSize: { w: 0.024, h: 0.028, d: 0.084 },
-        thumbPos: new Vector3(-0.038, 0.008, 0.262),
-        thumbSize: { w: 0.026, h: 0.026, d: 0.052 },
-        thumbRot: new Vector3(-0.18, 0.34, 0.12),
-        thumbTipPos: new Vector3(-0.026, 0.022, 0.295),
-        thumbTipSize: { w: 0.022, h: 0.021, d: 0.034 },
-        thumbTipRot: new Vector3(-0.06, 0.24, 0.08),
+        wrist: new Vector3(-0.044, -0.048, 0.215),
+        elbow: new Vector3(-0.43, -0.27, -0.14),
+        midBend: new Vector3(-0.026, -0.042, 0.024),
+        palmPos: new Vector3(-0.016, -0.042, 0.27),
+        palmSize: { w: 0.088, h: 0.052, d: 0.104 },
+        palmRot: new Vector3(0.08, 0.14, -0.24),
+        knucklePos: new Vector3(-0.048, -0.026, 0.274),
+        knuckleSize: { w: 0.026, h: 0.03, d: 0.088 },
+        thumbPos: new Vector3(-0.038, 0.009, 0.264),
+        thumbSize: { w: 0.027, h: 0.027, d: 0.056 },
+        thumbRot: new Vector3(-0.16, 0.34, 0.12),
+        thumbTipPos: new Vector3(-0.025, 0.025, 0.302),
+        thumbTipSize: { w: 0.023, h: 0.022, d: 0.038 },
+        thumbTipRot: new Vector3(-0.05, 0.22, 0.08),
         fingers: [0, 1, 2, 3].map((f) => ({
-          pos: new Vector3(0.024, -0.022, 0.236 + f * 0.022),
-          size: { w: 0.038, h: 0.022, d: 0.021 },
-          rot: new Vector3(0.05, 0, 0.32),
-          tipPos: new Vector3(0.034, -0.002, 0.236 + f * 0.022),
-          tipSize: { w: 0.02, h: 0.028, d: 0.019 },
-          tipRot: new Vector3(0.04, 0, -0.18),
+          pos: new Vector3(0.025, -0.024, 0.232 + f * 0.024),
+          size: { w: 0.042, h: 0.023, d: 0.02 },
+          rot: new Vector3(0.05, 0, 0.34),
+          tipPos: new Vector3(0.036, 0.002, 0.232 + f * 0.024),
+          tipSize: { w: 0.022, h: 0.032, d: 0.018 },
+          tipRot: new Vector3(0.04, 0, -0.22),
         })),
-        wristDiam: 0.072,
-        elbowDiam: 0.12,
+        wristDiam: 0.08,
+        elbowDiam: 0.158,
       },
       {
         wrist: new Vector3(0.028, -0.095, -0.148),
-        elbow: new Vector3(0.24, -0.21, -0.35),
-        midBend: new Vector3(0.022, -0.026, 0.018),
+        elbow: new Vector3(0.25, -0.23, -0.35),
+        midBend: new Vector3(0.024, -0.028, 0.018),
         palmPos: new Vector3(0.012, -0.084, -0.092),
-        palmSize: { w: 0.066, h: 0.076, d: 0.084 },
+        palmSize: { w: 0.068, h: 0.078, d: 0.086 },
         palmRot: new Vector3(-0.24, 0, 0),
-        knucklePos: new Vector3(0.032, -0.074, -0.066),
-        knuckleSize: { w: 0.022, h: 0.06, d: 0.034 },
+        knucklePos: new Vector3(0.033, -0.074, -0.066),
+        knuckleSize: { w: 0.022, h: 0.062, d: 0.034 },
         thumbPos: new Vector3(-0.026, -0.056, -0.08),
         thumbSize: { w: 0.024, h: 0.026, d: 0.052 },
         thumbRot: new Vector3(0.1, -0.32, 0),
@@ -939,8 +997,8 @@ export class WeaponView {
             rot: new Vector3(-0.24, 0, 0),
           })),
         ],
-        wristDiam: 0.07,
-        elbowDiam: 0.118,
+        wristDiam: 0.076,
+        elbowDiam: 0.145,
       },
       gloveMat,
       glovePad,
@@ -1664,20 +1722,20 @@ export class WeaponView {
     midJoint.position.copyFrom(mid);
     this.registerLitMesh(midJoint, parent, sleeveMat);
 
-    // 2) Bilekte katlı mat kumaş kol kıvrımı (açık gri manşet değil, katlanmış koyu kumaş kenarı)
+    // 2) Bilekte yumuşak katlı mat kumaş kenarı (kalın sert halka hissi vermeden kolla bütünleşir)
     const wristToMid = mid.subtract(rig.wrist);
     const segLen = Math.max(0.001, wristToMid.length());
     const dirUnit = wristToMid.scale(1 / segLen);
-    const foldStart = rig.wrist.add(dirUnit.scale(0.006));
-    const foldEnd = rig.wrist.add(dirUnit.scale(0.044));
+    const foldStart = rig.wrist.add(dirUnit.scale(0.005));
+    const foldEnd = rig.wrist.add(dirUnit.scale(0.034));
     this.addArmSegment(
       `${prefix}-sleeve-fold`,
       scene,
       parent,
       foldStart,
       foldEnd,
-      wristDiam * 1.1,
-      wristDiam * 1.18,
+      wristDiam * 1.04,
+      wristDiam * 1.09,
       sleeveFoldMat,
     );
 
@@ -2033,6 +2091,67 @@ export class WeaponView {
   }
 
   /**
+   * AK-47M için nötr-soğuk koyu antrasit/gunmetal preslenmiş çelik PBR malzemesi.
+   * Çizgili/oluklu ahşap görünümü ve sıcak kahverengi/bakır yansımayı önlemek için
+   * çok ince parkerize mikro pütür, soğuk nötr albedo ve düşük environmentIntensity kullanır.
+   */
+  private createAkColdSteelPbr(
+    name: string,
+    scene: Scene,
+    baseHex: string,
+    metallic: number,
+    roughness: number,
+    environmentIntensity: number,
+  ): PBRMaterial {
+    const diff = new DynamicTexture(`${name}-diff`, { width: 256, height: 256 }, scene, true);
+    const ctx = diff.getContext();
+    ctx.fillStyle = baseHex;
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Çok ince mat parkerize çelik mikro dokusu (düzenli yatay çizgi/oluk yok)
+    for (let i = 0; i < 900; i += 1) {
+      const x = (i * 67 + Math.floor(i / 17) * 13) % 256;
+      const y = (i * 113 + Math.floor(i / 23) * 19) % 256;
+      const w = 2 + (i % 4);
+      const h = 1 + (i % 2);
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(170, 184, 204, 0.055)' : 'rgba(8, 10, 14, 0.09)';
+      ctx.fillRect(x, y, w, h);
+    }
+
+    // Referans görseldeki gibi seyrek soğuk metal aşınma noktaları
+    for (let i = 0; i < 55; i += 1) {
+      const x = (i * 89) % 256;
+      const y = (i * 47) % 256;
+      ctx.fillStyle = 'rgba(182, 196, 214, 0.075)';
+      ctx.fillRect(x, y, 5 + (i % 9), 1);
+    }
+
+    diff.update();
+    diff.wrapU = Texture.WRAP_ADDRESSMODE;
+    diff.wrapV = Texture.WRAP_ADDRESSMODE;
+    this.textures.push(diff);
+
+    // Çok hafif, çizgisiz mikro çelik pütürü normal haritası (bump seviyesi 0.07)
+    const norm = this.createProceduralNormalMap(`${name}-norm`, scene, 128, 0.45, (x, y) => {
+      const n1 = Math.sin(x * 0.73 + y * 1.19) * Math.cos(x * 1.31 - y * 0.67);
+      const n2 = Math.sin(x * 2.1 + y * 1.7) * 0.35;
+      return n1 * 0.5 + n2;
+    });
+
+    const mat = new PBRMaterial(name, scene);
+    mat.albedoTexture = diff;
+    // Hafif soğuk slate-nötr denge: sıcak çöl güneşinde bakır/kahverengi parlamasını kırar
+    mat.albedoColor = new Color3(0.84, 0.89, 0.98);
+    mat.bumpTexture = norm;
+    mat.bumpTexture.level = 0.07;
+    mat.metallic = metallic;
+    mat.roughness = roughness;
+    mat.environmentIntensity = environmentIntensity;
+    this.pbrMaterials.push(mat);
+    return mat;
+  }
+
+  /**
    * Prosedürel fırçalanmış orta-koyu antrasit çelik PBR malzemesi (gölgede net, güneşte patlamaz).
    */
   private createBrushedGunmetalPbr(
@@ -2178,7 +2297,8 @@ export class WeaponView {
   }
 
   /**
-   * CS2 koyu zeytin-antrasit kırışık kumaş kol yeni PBR malzemesi + kırışık normal haritası.
+   * CS2 koyu zeytin-antrasit kol yeni PBR malzemesi:
+   * Sık düzenli halka/boğum yerine seyrek, yumuşak ve düzensiz çapraz kumaş kırışıklıkları.
    */
   private createCs2SleevePbr(name: string, scene: Scene, baseHex: string): PBRMaterial {
     const diff = new DynamicTexture(`${name}-diff`, { width: 256, height: 256 }, scene, true);
@@ -2187,59 +2307,61 @@ export class WeaponView {
     ctx.fillStyle = baseHex;
     ctx.fillRect(0, 0, 256, 256);
 
-    // İnce askeri ripstop dokuma
-    ctx.strokeStyle = 'rgba(12, 16, 13, 0.42)';
-    ctx.lineWidth = 1;
-    for (let i = 0; i < 256; i += 8) {
-      ctx.beginPath();
-      ctx.moveTo(i, 0);
-      ctx.lineTo(i, 256);
-      ctx.moveTo(0, i);
-      ctx.lineTo(256, i);
-      ctx.stroke();
+    // İnce mat kanvas/kumaş dokusu (belirgin ızgara çizgisi olmadan)
+    for (let i = 0; i < 1100; i += 1) {
+      const x = (i * 59 + Math.floor(i / 19) * 11) % 256;
+      const y = (i * 101 + Math.floor(i / 29) * 17) % 256;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(66, 74, 64, 0.06)' : 'rgba(10, 12, 10, 0.09)';
+      ctx.fillRect(x, y, 3, 2);
     }
 
-    // Doğal kol kumaşı kırışık gölgeleri ve vurguları
-    for (let k = 0; k < 7; k += 1) {
-      const yBase = 18 + k * 34;
-      ctx.strokeStyle = 'rgba(10, 12, 11, 0.5)';
-      ctx.lineWidth = 5;
+    // Seyrek, yumuşak ve asimetrik çapraz kumaş katlanma gölgeleri (3 geniş yumuşak kırışık)
+    const creases: Array<[number, number, number, number, number, number]> = [
+      [18, 42, 118, 86, 242, 62],
+      [6, 146, 136, 126, 250, 174],
+      [28, 224, 152, 206, 246, 238],
+    ];
+    for (const [x0, y0, cx, cy, x1, y1] of creases) {
+      ctx.strokeStyle = 'rgba(10, 12, 10, 0.24)';
+      ctx.lineWidth = 14;
       ctx.beginPath();
-      ctx.moveTo(0, yBase);
-      ctx.quadraticCurveTo(128, yBase + (k % 2 === 0 ? 12 : -10), 256, yBase + 4);
+      ctx.moveTo(x0, y0);
+      ctx.quadraticCurveTo(cx, cy, x1, y1);
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(72, 82, 70, 0.25)';
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = 'rgba(72, 82, 70, 0.13)';
+      ctx.lineWidth = 7;
       ctx.beginPath();
-      ctx.moveTo(0, yBase - 4);
-      ctx.quadraticCurveTo(128, yBase + (k % 2 === 0 ? 8 : -14), 256, yBase);
+      ctx.moveTo(x0, y0 - 7);
+      ctx.quadraticCurveTo(cx, cy - 8, x1, y1 - 6);
       ctx.stroke();
     }
 
     diff.update();
     diff.wrapU = Texture.WRAP_ADDRESSMODE;
     diff.wrapV = Texture.WRAP_ADDRESSMODE;
-    diff.uScale = 1.8;
-    diff.vScale = 1.8;
+    diff.uScale = 1.1;
+    diff.vScale = 1.1;
     this.textures.push(diff);
 
-    const norm = this.createProceduralNormalMap(`${name}-norm`, scene, 128, 2.3, (x, y) => {
-      const fold = Math.sin(y * 0.28 + Math.sin(x * 0.05) * 1.1) * 0.68;
-      const weave = (Math.sin(x * 1.57) + Math.sin(y * 1.57)) * 0.15;
-      return fold + weave;
+    // Düşük frekanslı, düzensiz yumuşak kumaş kırışıklığı normal haritası (boru boğumu yapmaz)
+    const norm = this.createProceduralNormalMap(`${name}-norm`, scene, 128, 1.0, (x, y) => {
+      const diagA = Math.sin(x * 0.06 + y * 0.095 + Math.sin(x * 0.04) * 1.3) * 0.55;
+      const diagB = Math.cos(x * 0.08 - y * 0.055) * 0.35;
+      const clothGrain = Math.sin(x * 0.9) * Math.cos(y * 0.9) * 0.08;
+      return diagA + diagB + clothGrain;
     });
-    norm.uScale = 1.8;
-    norm.vScale = 1.8;
+    norm.uScale = 1.1;
+    norm.vScale = 1.1;
 
     const mat = new PBRMaterial(name, scene);
     mat.albedoTexture = diff;
     mat.albedoColor = new Color3(0.92, 0.94, 0.92);
     mat.bumpTexture = norm;
-    mat.bumpTexture.level = 0.45;
+    mat.bumpTexture.level = 0.16;
     mat.metallic = 0.0;
-    mat.roughness = 0.92;
-    mat.environmentIntensity = 0.48;
+    mat.roughness = 0.94;
+    mat.environmentIntensity = 0.38;
     this.pbrMaterials.push(mat);
     return mat;
   }
