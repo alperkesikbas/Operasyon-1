@@ -402,7 +402,7 @@ export class MapDetailsBuilder {
       );
       bag.position.set(x, y, z);
       bag.rotation.y = rotY;
-      bag.material = this.materials.sandbag;
+      bag.material = this.materials.get('woodCrate');
       this.finalize(bag, true);
     });
   }

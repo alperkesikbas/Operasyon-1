@@ -22,6 +22,12 @@ interface PooledParticle {
   endScale: number;
 }
 
+interface PooledDebris extends PooledParticle {
+  spinX: number;
+  spinY: number;
+  spinZ: number;
+}
+
 const MARK_POOL_SIZE = 36;
 const MARK_LIFETIME_SECONDS = 10.0;
 const MARK_FADE_SECONDS = 2.8;
@@ -33,6 +39,10 @@ const SPARK_GRAVITY = -11.5;
 const DUST_POOL_SIZE = 20;
 const DUST_PER_IMPACT = 4;
 
+const DEBRIS_POOL_SIZE = 30;
+const DEBRIS_PER_IMPACT = 5;
+const DEBRIS_GRAVITY = -14.5;
+
 /**
  * Duvar ve siperlerde solan mermi izi (decal) + çarpma anında çoklu toz ve kıvılcım
  * parçacıkları için mobil dostu nesne havuzu (Object Pool).
@@ -41,10 +51,12 @@ export class ImpactPool {
   private readonly marks: PooledMark[] = [];
   private readonly sparks: PooledParticle[] = [];
   private readonly dustPuffs: PooledParticle[] = [];
+  private readonly debrisChunks: PooledDebris[] = [];
 
   private readonly markMaterial: StandardMaterial;
   private readonly sparkMaterial: StandardMaterial;
   private readonly dustMaterial: StandardMaterial;
+  private readonly debrisMaterial: StandardMaterial;
   private readonly textures: DynamicTexture[] = [];
 
   private readonly offsetVec = new Vector3();
@@ -55,6 +67,7 @@ export class ImpactPool {
   private markCursor = 0;
   private sparkCursor = 0;
   private dustCursor = 0;
+  private debrisCursor = 0;
   private disposed = false;
 
   constructor(scene: Scene) {
@@ -82,6 +95,11 @@ export class ImpactPool {
     this.dustMaterial.emissiveColor = new Color3(0.24, 0.2, 0.15);
     this.dustMaterial.specularColor = Color3.Black();
     this.dustMaterial.backFaceCulling = false;
+
+    // 4) Koyu taş/kıymık parçacığı malzemesi
+    this.debrisMaterial = new StandardMaterial('mat-bullet-debris', scene);
+    this.debrisMaterial.diffuseColor = new Color3(0.18, 0.15, 0.12);
+    this.debrisMaterial.specularColor = new Color3(0.04, 0.04, 0.04);
 
     for (let i = 0; i < MARK_POOL_SIZE; i += 1) {
       const mesh = MeshBuilder.CreatePlane(`bullet-mark-${i}`, { size: 0.13 }, scene);
@@ -126,6 +144,29 @@ export class ImpactPool {
         lifetimeSeconds: 0.4,
         startScale: 0.5,
         endScale: 1.9,
+      });
+    }
+
+    for (let i = 0; i < DEBRIS_POOL_SIZE; i += 1) {
+      const mesh = MeshBuilder.CreateBox(
+        `bullet-debris-${i}`,
+        { width: 0.026, height: 0.018, depth: 0.036 },
+        scene,
+      );
+      mesh.material = this.debrisMaterial;
+      mesh.isPickable = false;
+      mesh.checkCollisions = false;
+      mesh.isVisible = false;
+      this.debrisChunks.push({
+        mesh,
+        velocity: new Vector3(),
+        remainingSeconds: 0,
+        lifetimeSeconds: 0.3,
+        startScale: 1,
+        endScale: 0.35,
+        spinX: 0,
+        spinY: 0,
+        spinZ: 0,
       });
     }
   }
@@ -229,6 +270,56 @@ export class ImpactPool {
       puff.mesh.visibility = 0.72;
       puff.mesh.isVisible = true;
     }
+
+    // 4) 4-6 küçük koyu taş/kıymık parçacığı (kısa ömürlü, yerçekimli ve dönerek saçılır)
+    for (let i = 0; i < DEBRIS_PER_IMPACT; i += 1) {
+      const chunk = this.debrisChunks[this.debrisCursor];
+      this.debrisCursor = (this.debrisCursor + 1) % DEBRIS_POOL_SIZE;
+      if (!chunk) {
+        continue;
+      }
+
+      const angle = (i / DEBRIS_PER_IMPACT) * Math.PI * 2 + Math.random() * 0.9;
+      const spread = 0.35 + Math.random() * 0.85;
+      const speed = 1.6 + Math.random() * 2.2;
+      const cosA = Math.cos(angle) * spread;
+      const sinA = Math.sin(angle) * spread;
+
+      chunk.velocity
+        .set(
+          normal.x + this.tangentA.x * cosA + this.tangentB.x * sinA,
+          normal.y + this.tangentA.y * cosA + this.tangentB.y * sinA + 0.45,
+          normal.z + this.tangentA.z * cosA + this.tangentB.z * sinA,
+        )
+        .normalize()
+        .scaleInPlace(speed);
+      chunk.velocity.y += 0.6 + Math.random() * 0.8;
+
+      chunk.mesh.position.set(
+        point.x + normal.x * 0.025 + this.tangentA.x * cosA * 0.03,
+        point.y + normal.y * 0.025 + this.tangentA.y * cosA * 0.03,
+        point.z + normal.z * 0.025 + this.tangentA.z * cosA * 0.03,
+      );
+      chunk.mesh.rotation.set(
+        Math.random() * Math.PI,
+        Math.random() * Math.PI,
+        Math.random() * Math.PI,
+      );
+      chunk.spinX = (Math.random() - 0.5) * 18;
+      chunk.spinY = (Math.random() - 0.5) * 18;
+      chunk.spinZ = (Math.random() - 0.5) * 18;
+      chunk.lifetimeSeconds = 0.22 + Math.random() * 0.16;
+      chunk.remainingSeconds = chunk.lifetimeSeconds;
+      chunk.startScale = 0.7 + Math.random() * 0.65;
+      chunk.endScale = 0.25;
+      chunk.mesh.scaling.set(
+        chunk.startScale * (0.7 + Math.random() * 0.6),
+        chunk.startScale * (0.6 + Math.random() * 0.6),
+        chunk.startScale,
+      );
+      chunk.mesh.visibility = 1;
+      chunk.mesh.isVisible = true;
+    }
   }
 
   public update(deltaSeconds: number): void {
@@ -288,6 +379,33 @@ export class ImpactPool {
       puff.mesh.visibility = 0.72 * (1 - t) * (1 - t);
     }
 
+    // Koyu taş/kıymık parçacıkları
+    for (const chunk of this.debrisChunks) {
+      if (chunk.remainingSeconds <= 0) {
+        continue;
+      }
+      chunk.remainingSeconds -= deltaSeconds;
+      if (chunk.remainingSeconds <= 0) {
+        chunk.mesh.isVisible = false;
+        continue;
+      }
+
+      chunk.velocity.y += DEBRIS_GRAVITY * deltaSeconds;
+      chunk.mesh.position.addInPlaceFromFloats(
+        chunk.velocity.x * deltaSeconds,
+        chunk.velocity.y * deltaSeconds,
+        chunk.velocity.z * deltaSeconds,
+      );
+      chunk.mesh.rotation.x += chunk.spinX * deltaSeconds;
+      chunk.mesh.rotation.y += chunk.spinY * deltaSeconds;
+      chunk.mesh.rotation.z += chunk.spinZ * deltaSeconds;
+
+      const t = 1 - chunk.remainingSeconds / chunk.lifetimeSeconds;
+      const scaleDecay = 1 - t * 0.55;
+      chunk.mesh.scaling.scaleInPlace(1 - deltaSeconds * 0.6);
+      chunk.mesh.visibility = Math.max(0, 1 - t * t) * scaleDecay;
+    }
+
     // Solan mermi izleri (son 2.8 saniyede yumuşakça kaybolur)
     for (const slot of this.marks) {
       if (slot.remainingSeconds <= 0) {
@@ -324,9 +442,15 @@ export class ImpactPool {
     }
     this.dustPuffs.length = 0;
 
+    for (const chunk of this.debrisChunks) {
+      chunk.mesh.dispose();
+    }
+    this.debrisChunks.length = 0;
+
     this.markMaterial.dispose();
     this.sparkMaterial.dispose();
     this.dustMaterial.dispose();
+    this.debrisMaterial.dispose();
     for (const tex of this.textures) {
       tex.dispose();
     }
