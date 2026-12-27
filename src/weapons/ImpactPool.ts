@@ -1,4 +1,7 @@
+import { Constants } from '@babylonjs/core/Engines/constants';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
+import { Axis, Space } from '@babylonjs/core/Maths/math.axis';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
@@ -10,48 +13,78 @@ interface PooledMark {
   remainingSeconds: number;
 }
 
-const POOL_SIZE = 28;
-const MARK_LIFETIME_SECONDS = 8.0;
+interface PooledParticle {
+  mesh: Mesh;
+  velocity: Vector3;
+  remainingSeconds: number;
+  lifetimeSeconds: number;
+  startScale: number;
+  endScale: number;
+}
+
+const MARK_POOL_SIZE = 36;
+const MARK_LIFETIME_SECONDS = 10.0;
+const MARK_FADE_SECONDS = 2.8;
+
+const SPARK_POOL_SIZE = 28;
+const SPARKS_PER_IMPACT = 6;
+const SPARK_GRAVITY = -11.5;
+
+const DUST_POOL_SIZE = 20;
+const DUST_PER_IMPACT = 4;
 
 /**
- * Duvar ve siperlerde küçük mermi deliği izi (decal) + kısa toz/kıvılcım efekti
- * için nesne havuzu (Object Pool).
+ * Duvar ve siperlerde solan mermi izi (decal) + çarpma anında çoklu toz ve kıvılcım
+ * parçacıkları için mobil dostu nesne havuzu (Object Pool).
  */
 export class ImpactPool {
   private readonly marks: PooledMark[] = [];
-  private readonly sparkMesh: Mesh;
-  private readonly dustMesh: Mesh;
+  private readonly sparks: PooledParticle[] = [];
+  private readonly dustPuffs: PooledParticle[] = [];
+
   private readonly markMaterial: StandardMaterial;
   private readonly sparkMaterial: StandardMaterial;
   private readonly dustMaterial: StandardMaterial;
-  private readonly offsetVec = new Vector3();
-  private readonly dustVelocity = new Vector3();
+  private readonly textures: DynamicTexture[] = [];
 
-  private cursor = 0;
-  private sparkTimer = 0;
-  private dustTimer = 0;
+  private readonly offsetVec = new Vector3();
+  private readonly targetVec = new Vector3();
+  private readonly tangentA = new Vector3();
+  private readonly tangentB = new Vector3();
+
+  private markCursor = 0;
+  private sparkCursor = 0;
+  private dustCursor = 0;
   private disposed = false;
 
   constructor(scene: Scene) {
+    // 1) Şeffaf, çatlak/is halkalı mermi deliği decal malzemesi
+    const holeTex = this.createBulletHoleTexture(scene);
     this.markMaterial = new StandardMaterial('mat-bullet-mark', scene);
-    this.markMaterial.diffuseColor = new Color3(0.06, 0.05, 0.04);
+    this.markMaterial.diffuseTexture = holeTex;
+    this.markMaterial.useAlphaFromDiffuseTexture = true;
     this.markMaterial.specularColor = Color3.Black();
+    this.markMaterial.backFaceCulling = false;
+    this.markMaterial.zOffset = -2;
 
+    // 2) Parlak additive kıvılcım malzemesi
     this.sparkMaterial = new StandardMaterial('mat-bullet-spark', scene);
-    this.sparkMaterial.emissiveColor = new Color3(1.0, 0.85, 0.35);
+    this.sparkMaterial.emissiveColor = new Color3(1.0, 0.78, 0.3);
+    this.sparkMaterial.diffuseColor = Color3.Black();
     this.sparkMaterial.disableLighting = true;
+    this.sparkMaterial.alphaMode = Constants.ALPHA_ADD;
 
+    // 3) Yumuşak radyal toz bulutu malzemesi
+    const dustTex = this.createDustTexture(scene);
     this.dustMaterial = new StandardMaterial('mat-bullet-dust', scene);
-    this.dustMaterial.diffuseColor = new Color3(0.84, 0.74, 0.58);
+    this.dustMaterial.diffuseTexture = dustTex;
+    this.dustMaterial.useAlphaFromDiffuseTexture = true;
+    this.dustMaterial.emissiveColor = new Color3(0.24, 0.2, 0.15);
     this.dustMaterial.specularColor = Color3.Black();
-    this.dustMaterial.alpha = 0.55;
+    this.dustMaterial.backFaceCulling = false;
 
-    for (let i = 0; i < POOL_SIZE; i += 1) {
-      const mesh = MeshBuilder.CreateCylinder(
-        `bullet-mark-${i}`,
-        { diameter: 0.08, height: 0.014, tessellation: 8 },
-        scene,
-      );
+    for (let i = 0; i < MARK_POOL_SIZE; i += 1) {
+      const mesh = MeshBuilder.CreatePlane(`bullet-mark-${i}`, { size: 0.13 }, scene);
       mesh.material = this.markMaterial;
       mesh.isPickable = false;
       mesh.checkCollisions = false;
@@ -59,25 +92,42 @@ export class ImpactPool {
       this.marks.push({ mesh, remainingSeconds: 0 });
     }
 
-    this.sparkMesh = MeshBuilder.CreateBox(
-      'bullet-spark',
-      { width: 0.13, height: 0.13, depth: 0.13 },
-      scene,
-    );
-    this.sparkMesh.material = this.sparkMaterial;
-    this.sparkMesh.isPickable = false;
-    this.sparkMesh.checkCollisions = false;
-    this.sparkMesh.isVisible = false;
+    for (let i = 0; i < SPARK_POOL_SIZE; i += 1) {
+      const mesh = MeshBuilder.CreateBox(
+        `bullet-spark-${i}`,
+        { width: 0.016, height: 0.016, depth: 0.11 },
+        scene,
+      );
+      mesh.material = this.sparkMaterial;
+      mesh.isPickable = false;
+      mesh.checkCollisions = false;
+      mesh.isVisible = false;
+      this.sparks.push({
+        mesh,
+        velocity: new Vector3(),
+        remainingSeconds: 0,
+        lifetimeSeconds: 0.18,
+        startScale: 1,
+        endScale: 0.2,
+      });
+    }
 
-    this.dustMesh = MeshBuilder.CreateSphere(
-      'bullet-dust',
-      { diameter: 0.24, segments: 6 },
-      scene,
-    );
-    this.dustMesh.material = this.dustMaterial;
-    this.dustMesh.isPickable = false;
-    this.dustMesh.checkCollisions = false;
-    this.dustMesh.isVisible = false;
+    for (let i = 0; i < DUST_POOL_SIZE; i += 1) {
+      const mesh = MeshBuilder.CreatePlane(`bullet-dust-${i}`, { size: 0.24 }, scene);
+      mesh.billboardMode = Mesh.BILLBOARDMODE_ALL;
+      mesh.material = this.dustMaterial;
+      mesh.isPickable = false;
+      mesh.checkCollisions = false;
+      mesh.isVisible = false;
+      this.dustPuffs.push({
+        mesh,
+        velocity: new Vector3(),
+        remainingSeconds: 0,
+        lifetimeSeconds: 0.4,
+        startScale: 0.5,
+        endScale: 1.9,
+      });
+    }
   }
 
   public spawnImpact(point: Vector3, normal: Vector3): void {
@@ -85,32 +135,100 @@ export class ImpactPool {
       return;
     }
 
-    const slot = this.marks[this.cursor];
-    this.cursor = (this.cursor + 1) % POOL_SIZE;
-    if (!slot) {
-      return;
+    // Yüzeye paralel ortogonal teğet vektörleri (parçacık saçılımı için)
+    if (Math.abs(normal.y) < 0.92) {
+      Vector3.CrossToRef(normal, Vector3.UpReadOnly, this.tangentA);
+    } else {
+      Vector3.CrossToRef(normal, Vector3.RightReadOnly, this.tangentA);
+    }
+    this.tangentA.normalize();
+    Vector3.CrossToRef(normal, this.tangentA, this.tangentB).normalize();
+
+    // 1) Solan mermi deliği izi (decal)
+    const slot = this.marks[this.markCursor];
+    this.markCursor = (this.markCursor + 1) % MARK_POOL_SIZE;
+    if (slot) {
+      this.offsetVec.copyFrom(normal).scaleInPlace(0.009);
+      slot.mesh.position.copyFrom(point).addInPlace(this.offsetVec);
+      this.targetVec.copyFrom(slot.mesh.position).addInPlace(normal);
+      slot.mesh.lookAt(this.targetVec);
+      slot.mesh.rotate(Axis.Z, Math.random() * Math.PI * 2, Space.LOCAL);
+      const scale = 0.85 + Math.random() * 0.35;
+      slot.mesh.scaling.set(scale, scale, 1);
+      slot.mesh.visibility = 1;
+      slot.mesh.isVisible = true;
+      slot.remainingSeconds = MARK_LIFETIME_SECONDS;
     }
 
-    this.offsetVec.copyFrom(normal).scaleInPlace(0.01);
-    slot.mesh.position.copyFrom(point).addInPlace(this.offsetVec);
-    slot.mesh.lookAt(slot.mesh.position.add(normal));
-    slot.mesh.rotation.x += Math.PI / 2;
-    slot.mesh.isVisible = true;
-    slot.remainingSeconds = MARK_LIFETIME_SECONDS;
+    // 2) Kıvılcım parçacıkları (hızlı saçılım + yerçekimi)
+    for (let i = 0; i < SPARKS_PER_IMPACT; i += 1) {
+      const spark = this.sparks[this.sparkCursor];
+      this.sparkCursor = (this.sparkCursor + 1) % SPARK_POOL_SIZE;
+      if (!spark) {
+        continue;
+      }
 
-    // Kısa parlak kıvılcım
-    this.sparkMesh.position.copyFrom(slot.mesh.position);
-    this.sparkMesh.rotation.z = Math.random() * Math.PI;
-    this.sparkMesh.isVisible = true;
-    this.sparkTimer = 0.065;
+      const angle = Math.random() * Math.PI * 2;
+      const spread = 0.35 + Math.random() * 0.85;
+      const speed = 2.6 + Math.random() * 3.4;
+      const cosA = Math.cos(angle) * spread;
+      const sinA = Math.sin(angle) * spread;
 
-    // Hafif toz bulutu
-    this.dustMesh.position.copyFrom(slot.mesh.position);
-    this.dustMesh.scaling.set(0.6, 0.6, 0.6);
-    this.dustMesh.isVisible = true;
-    this.dustVelocity.copyFrom(normal).scaleInPlace(0.9);
-    this.dustVelocity.y += 0.6;
-    this.dustTimer = 0.26;
+      spark.velocity
+        .set(
+          normal.x + this.tangentA.x * cosA + this.tangentB.x * sinA,
+          normal.y + this.tangentA.y * cosA + this.tangentB.y * sinA + 0.25,
+          normal.z + this.tangentA.z * cosA + this.tangentB.z * sinA,
+        )
+        .normalize()
+        .scaleInPlace(speed);
+
+      this.offsetVec.copyFrom(normal).scaleInPlace(0.02);
+      spark.mesh.position.copyFrom(point).addInPlace(this.offsetVec);
+      this.targetVec.copyFrom(spark.mesh.position).addInPlace(spark.velocity);
+      spark.mesh.lookAt(this.targetVec);
+      spark.lifetimeSeconds = 0.14 + Math.random() * 0.1;
+      spark.remainingSeconds = spark.lifetimeSeconds;
+      spark.startScale = 0.75 + Math.random() * 0.5;
+      spark.endScale = 0.15;
+      spark.mesh.scaling.set(spark.startScale, spark.startScale, spark.startScale);
+      spark.mesh.visibility = 1;
+      spark.mesh.isVisible = true;
+    }
+
+    // 3) Toz bulutu parçacıkları (genişleyerek yükselir ve solar)
+    for (let i = 0; i < DUST_PER_IMPACT; i += 1) {
+      const puff = this.dustPuffs[this.dustCursor];
+      this.dustCursor = (this.dustCursor + 1) % DUST_POOL_SIZE;
+      if (!puff) {
+        continue;
+      }
+
+      const angle = (i / DUST_PER_IMPACT) * Math.PI * 2 + Math.random() * 0.8;
+      const lateral = 0.3 + Math.random() * 0.55;
+      const cosA = Math.cos(angle) * lateral;
+      const sinA = Math.sin(angle) * lateral;
+      const speed = 0.55 + Math.random() * 0.75;
+
+      puff.velocity.set(
+        (normal.x * 0.85 + this.tangentA.x * cosA + this.tangentB.x * sinA) * speed,
+        (normal.y * 0.85 + this.tangentA.y * cosA + this.tangentB.y * sinA) * speed + 0.45,
+        (normal.z * 0.85 + this.tangentA.z * cosA + this.tangentB.z * sinA) * speed,
+      );
+
+      puff.mesh.position.set(
+        point.x + normal.x * 0.03 + this.tangentA.x * cosA * 0.06,
+        point.y + normal.y * 0.03 + this.tangentA.y * cosA * 0.06,
+        point.z + normal.z * 0.03 + this.tangentA.z * cosA * 0.06,
+      );
+      puff.lifetimeSeconds = 0.32 + Math.random() * 0.18;
+      puff.remainingSeconds = puff.lifetimeSeconds;
+      puff.startScale = 0.45 + Math.random() * 0.25;
+      puff.endScale = 1.6 + Math.random() * 0.6;
+      puff.mesh.scaling.set(puff.startScale, puff.startScale, puff.startScale);
+      puff.mesh.visibility = 0.72;
+      puff.mesh.isVisible = true;
+    }
   }
 
   public update(deltaSeconds: number): void {
@@ -118,34 +236,69 @@ export class ImpactPool {
       return;
     }
 
-    if (this.sparkTimer > 0) {
-      this.sparkTimer -= deltaSeconds;
-      if (this.sparkTimer <= 0) {
-        this.sparkMesh.isVisible = false;
+    // Kıvılcımlar
+    for (const spark of this.sparks) {
+      if (spark.remainingSeconds <= 0) {
+        continue;
       }
+      spark.remainingSeconds -= deltaSeconds;
+      if (spark.remainingSeconds <= 0) {
+        spark.mesh.isVisible = false;
+        continue;
+      }
+
+      spark.velocity.y += SPARK_GRAVITY * deltaSeconds;
+      spark.mesh.position.addInPlaceFromFloats(
+        spark.velocity.x * deltaSeconds,
+        spark.velocity.y * deltaSeconds,
+        spark.velocity.z * deltaSeconds,
+      );
+      this.targetVec.copyFrom(spark.mesh.position).addInPlace(spark.velocity);
+      spark.mesh.lookAt(this.targetVec);
+
+      const t = 1 - spark.remainingSeconds / spark.lifetimeSeconds;
+      const s = spark.startScale + (spark.endScale - spark.startScale) * t;
+      spark.mesh.scaling.set(s, s, s);
+      spark.mesh.visibility = 1 - t;
     }
 
-    if (this.dustTimer > 0) {
-      this.dustTimer -= deltaSeconds;
-      if (this.dustTimer <= 0) {
-        this.dustMesh.isVisible = false;
-      } else {
-        this.dustMesh.position.addInPlaceFromFloats(
-          this.dustVelocity.x * deltaSeconds,
-          this.dustVelocity.y * deltaSeconds,
-          this.dustVelocity.z * deltaSeconds,
-        );
-        const s = 0.6 + (0.26 - this.dustTimer) * 4.5;
-        this.dustMesh.scaling.set(s, s, s);
+    // Toz bulutları
+    for (const puff of this.dustPuffs) {
+      if (puff.remainingSeconds <= 0) {
+        continue;
       }
+      puff.remainingSeconds -= deltaSeconds;
+      if (puff.remainingSeconds <= 0) {
+        puff.mesh.isVisible = false;
+        continue;
+      }
+
+      const drag = Math.max(0, 1 - deltaSeconds * 3.2);
+      puff.velocity.x *= drag;
+      puff.velocity.z *= drag;
+      puff.mesh.position.addInPlaceFromFloats(
+        puff.velocity.x * deltaSeconds,
+        puff.velocity.y * deltaSeconds,
+        puff.velocity.z * deltaSeconds,
+      );
+
+      const t = 1 - puff.remainingSeconds / puff.lifetimeSeconds;
+      const s = puff.startScale + (puff.endScale - puff.startScale) * t;
+      puff.mesh.scaling.set(s, s, s);
+      puff.mesh.visibility = 0.72 * (1 - t) * (1 - t);
     }
 
+    // Solan mermi izleri (son 2.8 saniyede yumuşakça kaybolur)
     for (const slot of this.marks) {
-      if (slot.remainingSeconds > 0) {
-        slot.remainingSeconds -= deltaSeconds;
-        if (slot.remainingSeconds <= 0) {
-          slot.mesh.isVisible = false;
-        }
+      if (slot.remainingSeconds <= 0) {
+        continue;
+      }
+      slot.remainingSeconds -= deltaSeconds;
+      if (slot.remainingSeconds <= 0) {
+        slot.mesh.isVisible = false;
+        slot.mesh.visibility = 0;
+      } else if (slot.remainingSeconds < MARK_FADE_SECONDS) {
+        slot.mesh.visibility = slot.remainingSeconds / MARK_FADE_SECONDS;
       }
     }
   }
@@ -160,10 +313,93 @@ export class ImpactPool {
       slot.mesh.dispose();
     }
     this.marks.length = 0;
-    this.sparkMesh.dispose();
-    this.dustMesh.dispose();
+
+    for (const spark of this.sparks) {
+      spark.mesh.dispose();
+    }
+    this.sparks.length = 0;
+
+    for (const puff of this.dustPuffs) {
+      puff.mesh.dispose();
+    }
+    this.dustPuffs.length = 0;
+
     this.markMaterial.dispose();
     this.sparkMaterial.dispose();
     this.dustMaterial.dispose();
+    for (const tex of this.textures) {
+      tex.dispose();
+    }
+    this.textures.length = 0;
+  }
+
+  private createBulletHoleTexture(scene: Scene): DynamicTexture {
+    const tex = new DynamicTexture('tex-bullet-hole', { width: 128, height: 128 }, scene, true);
+    const ctx = tex.getContext();
+    ctx.clearRect(0, 0, 128, 128);
+
+    const cx = 64;
+    const cy = 64;
+
+    // Dış toz/is halesi
+    const soot = ctx.createRadialGradient(cx, cy, 10, cx, cy, 56);
+    soot.addColorStop(0, 'rgba(18, 15, 12, 0.92)');
+    soot.addColorStop(0.36, 'rgba(38, 32, 26, 0.68)');
+    soot.addColorStop(0.68, 'rgba(62, 54, 44, 0.24)');
+    soot.addColorStop(1, 'rgba(62, 54, 44, 0)');
+    ctx.fillStyle = soot;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 56, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Küçük radyal çatlak çizgileri
+    ctx.strokeStyle = 'rgba(20, 16, 12, 0.72)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 7; i += 1) {
+      const a = (i / 7) * Math.PI * 2 + 0.25;
+      const len = 28 + (i % 3) * 11;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 10, cy + Math.sin(a) * 10);
+      ctx.lineTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len);
+      ctx.stroke();
+    }
+
+    // Koyu mermi krateri çekirdeği
+    ctx.fillStyle = 'rgba(8, 7, 6, 0.96)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 16, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Kenar taş kırığı vurgusu
+    ctx.strokeStyle = 'rgba(175, 155, 125, 0.45)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 19, 0.4, 2.5);
+    ctx.stroke();
+
+    tex.hasAlpha = true;
+    tex.update();
+    this.textures.push(tex);
+    return tex;
+  }
+
+  private createDustTexture(scene: Scene): DynamicTexture {
+    const tex = new DynamicTexture('tex-impact-dust', { width: 64, height: 64 }, scene, true);
+    const ctx = tex.getContext();
+    ctx.clearRect(0, 0, 64, 64);
+
+    const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(222, 198, 162, 0.9)');
+    grad.addColorStop(0.5, 'rgba(196, 172, 138, 0.52)');
+    grad.addColorStop(1, 'rgba(182, 158, 126, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(32, 32, 30, 0, Math.PI * 2);
+    ctx.fill();
+
+    tex.hasAlpha = true;
+    tex.update();
+    this.textures.push(tex);
+    return tex;
   }
 }

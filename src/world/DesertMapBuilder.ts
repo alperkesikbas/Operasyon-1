@@ -5,6 +5,7 @@ import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight';
 import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
 import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent';
 import { ImageProcessingConfiguration } from '@babylonjs/core/Materials/imageProcessingConfiguration';
+import { HDRCubeTexture } from '@babylonjs/core/Materials/Textures/hdrCubeTexture';
 import { RenderTargetTexture } from '@babylonjs/core/Materials/Textures/renderTargetTexture';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
@@ -74,6 +75,7 @@ export class DesertMapBuilder {
   public readonly camera: FreeCamera | null;
   public readonly mapData: DesertMapDefinition;
 
+  private readonly scene: Scene;
   private readonly materials: MaterialLibrary;
   private readonly details: MapDetailsBuilder;
   private readonly meshes: Mesh[] = [];
@@ -81,6 +83,7 @@ export class DesertMapBuilder {
   private readonly hemiLight: HemisphericLight;
   private readonly sunLight: DirectionalLight;
   private readonly shadowGenerator: ShadowGenerator;
+  private envTexture: HDRCubeTexture | null = null;
   private pipeline: DefaultRenderingPipeline | null = null;
   private disposed = false;
 
@@ -89,6 +92,7 @@ export class DesertMapBuilder {
     mapData: DesertMapDefinition = DESERT_MAP_DATA,
     createPreviewCamera: boolean = true,
   ) {
+    this.scene = scene;
     this.mapData = mapData;
     this.materials = new MaterialLibrary(scene, mapData.groundSize);
 
@@ -103,8 +107,11 @@ export class DesertMapBuilder {
     const imgProc = scene.imageProcessingConfiguration;
     imgProc.toneMappingEnabled = true;
     imgProc.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
-    imgProc.contrast = 1.22;
-    imgProc.exposure = 1.06;
+    imgProc.contrast = 1.2;
+    imgProc.exposure = 1.02;
+
+    // Poly Haven 1K açık gökyüzü HDRI ortam ışığı (PBR yansımalar + yumuşak gökyüzü dolgu ışığı)
+    this.setupEnvironmentHdri(scene);
 
     if (createPreviewCamera) {
       this.camera = new FreeCamera('desert-preview-camera', new Vector3(-5.2, 3.6, -12.8), scene);
@@ -117,18 +124,25 @@ export class DesertMapBuilder {
       this.camera = null;
     }
 
-    // Gölgeli alanlar için serin gökyüzü mavisi + sıcak kum yansıması dolgu ışığı (dengeli kontrast)
+    // Gölgeli alanlar için serin gökyüzü mavisi + sıcak kum yansıması dolgu ışığı (HDRI ile dengeli)
     this.hemiLight = new HemisphericLight('desert-sky-light', new Vector3(0.2, 1, -0.15), scene);
-    this.hemiLight.intensity = 0.54;
-    this.hemiLight.diffuse = new Color3(0.66, 0.82, 1.0);
+    this.hemiLight.intensity = 0.44;
+    this.hemiLight.diffuse = new Color3(0.68, 0.84, 1.0);
     this.hemiLight.groundColor = new Color3(0.56, 0.44, 0.3);
     this.hemiLight.specular = new Color3(0, 0, 0);
 
-    // Güçlü, ~40° çapraz açılı sıcak çöl güneşi → belirgin ve keskin çapraz gölgeler
-    const sunDir = new Vector3(-0.62, -0.64, 0.45).normalize();
+    // Güçlü, tam 40° yükseklik açılı çapraz sıcak çöl güneşi → belirgin ve keskin çapraz gölgeler
+    const elevationRad = (40 * Math.PI) / 180;
+    const azimuthRad = (-126 * Math.PI) / 180;
+    const horiz = Math.cos(elevationRad);
+    const sunDir = new Vector3(
+      Math.cos(azimuthRad) * horiz,
+      -Math.sin(elevationRad),
+      Math.sin(azimuthRad) * horiz,
+    ).normalize();
     this.sunLight = new DirectionalLight('desert-sun-light', sunDir, scene);
     this.sunLight.position = sunDir.scale(-75);
-    this.sunLight.intensity = 3.45;
+    this.sunLight.intensity = 3.35;
     this.sunLight.diffuse = new Color3(1.0, 0.91, 0.76);
     this.sunLight.specular = new Color3(1.0, 0.92, 0.78);
     this.sunLight.shadowOrthoScale = 0.06;
@@ -185,6 +199,13 @@ export class DesertMapBuilder {
 
     this.pipeline?.dispose();
     this.pipeline = null;
+    if (this.envTexture) {
+      if (this.scene.environmentTexture === this.envTexture) {
+        this.scene.environmentTexture = null;
+      }
+      this.envTexture.dispose();
+      this.envTexture = null;
+    }
     this.details.dispose();
     this.shadowGenerator.dispose();
     this.sunLight.dispose();
@@ -220,11 +241,45 @@ export class DesertMapBuilder {
       pipeline.imageProcessingEnabled = true;
       pipeline.imageProcessing.toneMappingEnabled = true;
       pipeline.imageProcessing.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
-      pipeline.imageProcessing.contrast = 1.22;
-      pipeline.imageProcessing.exposure = 1.06;
+      pipeline.imageProcessing.contrast = 1.2;
+      pipeline.imageProcessing.exposure = 1.02;
       this.pipeline = pipeline;
     } catch {
       // Desteklenmeyen ortamlarda sahne varsayılan imageProcessing ile devam eder
+    }
+  }
+
+  /**
+   * Poly Haven 1K açık çöl gökyüzü HDRI dosyasını hafif IBL ortam ışığı olarak bağlar.
+   * Yükleme başarısız olursa mevcut temiz degrade skybox + HemisphericLight ile sorunsuz devam eder.
+   */
+  private setupEnvironmentHdri(scene: Scene): void {
+    try {
+      const hdr = new HDRCubeTexture(
+        './assets/hdri/syferfontein_1d_clear_puresky_1k.hdr',
+        scene,
+        256,
+        false,
+        true,
+        false,
+        true,
+        undefined,
+        () => {
+          if (scene.environmentTexture === hdr) {
+            scene.environmentTexture = null;
+          }
+          hdr.dispose();
+          if (this.envTexture === hdr) {
+            this.envTexture = null;
+          }
+        },
+      );
+      this.envTexture = hdr;
+      scene.environmentTexture = hdr;
+      scene.environmentIntensity = 0.72;
+    } catch {
+      // HDRI desteklenmeyen/çevrimdışı test ortamlarında degrade skybox ile devam
+      this.envTexture = null;
     }
   }
 

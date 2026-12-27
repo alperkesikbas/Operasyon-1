@@ -49,6 +49,8 @@ export class MaterialLibrary {
   public readonly barrelBlue: PBRMaterial;
   public readonly sandbag: PBRMaterial;
   public readonly foliage: PBRMaterial;
+  public readonly foliageLight: PBRMaterial;
+  public readonly foliageAccent: PBRMaterial;
   public readonly palmTrunk: PBRMaterial;
   public readonly darkIron: PBRMaterial;
   public readonly hazardStripe: PBRMaterial;
@@ -235,7 +237,9 @@ export class MaterialLibrary {
     this.barrelRed = this.createSimplePbr('pbr-barrel-red', scene, new Color3(0.62, 0.18, 0.14), 0.55, 0.42, false);
     this.barrelBlue = this.createSimplePbr('pbr-barrel-blue', scene, new Color3(0.18, 0.34, 0.52), 0.55, 0.44, false);
     this.sandbag = this.createSimplePbr('pbr-sandbag', scene, new Color3(0.68, 0.59, 0.44), 0.0, 0.95, false);
-    this.foliage = this.createSimplePbr('pbr-foliage', scene, new Color3(0.26, 0.48, 0.2), 0.0, 0.82, true);
+    this.foliage = this.createSimplePbr('pbr-foliage', scene, new Color3(0.22, 0.43, 0.18), 0.0, 0.84, true);
+    this.foliageLight = this.createSimplePbr('pbr-foliage-light', scene, new Color3(0.35, 0.54, 0.23), 0.0, 0.8, true);
+    this.foliageAccent = this.createSimplePbr('pbr-foliage-accent', scene, new Color3(0.66, 0.24, 0.34), 0.0, 0.86, true);
     this.palmTrunk = this.createSimplePbr('pbr-palm-trunk', scene, new Color3(0.42, 0.31, 0.2), 0.0, 0.92, false);
     this.darkIron = this.createSimplePbr('pbr-dark-iron', scene, new Color3(0.16, 0.17, 0.19), 0.75, 0.45, false);
     this.distantBuilding = this.createSimplePbr('pbr-distant-building', scene, new Color3(0.85, 0.75, 0.58), 0.0, 0.94, false);

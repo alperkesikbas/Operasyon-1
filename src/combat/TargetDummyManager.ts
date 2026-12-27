@@ -1,4 +1,4 @@
-import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
@@ -22,13 +22,14 @@ export interface TargetHitOutcome {
 interface DummyInstance {
   id: string;
   root: TransformNode;
-  parts: Mesh[];
+  hitboxes: Mesh[];
+  visuals: Mesh[];
   hp: number;
   maxHp: number;
   respawnTimer: number;
   flashTimer: number;
-  bodyMaterial: StandardMaterial;
-  headMaterial: StandardMaterial;
+  bodyMaterial: PBRMaterial;
+  headMaterial: PBRMaterial;
 }
 
 const DEFAULT_DUMMY_HP = 100;
@@ -36,22 +37,54 @@ const RESPAWN_DELAY_SECONDS = 3.0;
 
 /**
  * Oyuncunun başlangıç görüş alanı ve orta avluda 3 farklı mesafede sabit test hedef mankenleri.
- * Her mankende KAFA, GÖVDE ve BACAK çarpışma/vuruş bölgeleri ayrıdır; canı 0 olunca 3 saniye sonra yenilenir.
+ * Her mankende KAFA, GÖVDE ve BACAK çarpışma/vuruş bölgeleri (hitbox ölçüleri sabit) ayrıdır;
+ * görsel model mevcut hitbox'larla hizalı, silindirik gövde/kafa ve ince ayaklı temiz yapıdadır.
  */
 export class TargetDummyManager {
   private readonly dummies = new Map<string, DummyInstance>();
-  private readonly sharedLegMaterial: StandardMaterial;
-  private readonly baseMaterial: StandardMaterial;
+  private readonly sharedLegMaterial: PBRMaterial;
+  private readonly sharedBootMaterial: PBRMaterial;
+  private readonly sharedVestTrimMaterial: PBRMaterial;
+  private readonly sharedHelmetMaterial: PBRMaterial;
+  private readonly baseMaterial: PBRMaterial;
   private disposed = false;
 
   constructor(scene: Scene) {
-    this.sharedLegMaterial = new StandardMaterial('dummy-legs-mat', scene);
-    this.sharedLegMaterial.diffuseColor = new Color3(0.24, 0.27, 0.22);
-    this.sharedLegMaterial.specularColor = new Color3(0.06, 0.06, 0.06);
-
-    this.baseMaterial = new StandardMaterial('dummy-base-mat', scene);
-    this.baseMaterial.diffuseColor = new Color3(0.32, 0.3, 0.28);
-    this.baseMaterial.specularColor = new Color3(0.05, 0.05, 0.05);
+    this.sharedLegMaterial = this.createPbr(
+      'dummy-legs-mat',
+      scene,
+      new Color3(0.22, 0.25, 0.21),
+      0.08,
+      0.78,
+    );
+    this.sharedBootMaterial = this.createPbr(
+      'dummy-boots-mat',
+      scene,
+      new Color3(0.12, 0.12, 0.13),
+      0.18,
+      0.62,
+    );
+    this.sharedVestTrimMaterial = this.createPbr(
+      'dummy-vest-trim-mat',
+      scene,
+      new Color3(0.18, 0.2, 0.17),
+      0.1,
+      0.76,
+    );
+    this.sharedHelmetMaterial = this.createPbr(
+      'dummy-helmet-mat',
+      scene,
+      new Color3(0.25, 0.29, 0.22),
+      0.14,
+      0.66,
+    );
+    this.baseMaterial = this.createPbr(
+      'dummy-base-mat',
+      scene,
+      new Color3(0.26, 0.26, 0.27),
+      0.52,
+      0.48,
+    );
 
     // 3 farklı mesafede (yakın ~9.5m, orta ~17.5m, uzak ~27.5m) açık görüş hattında hedef mankenleri
     this.createDummy(scene, 'dummy-near', 0.85, 0, -1.0);
@@ -73,8 +106,8 @@ export class TargetDummyManager {
       this.setDummyActive(dummy, false);
     } else {
       dummy.flashTimer = 0.12;
-      dummy.bodyMaterial.emissiveColor.set(0.45, 0.08, 0.06);
-      dummy.headMaterial.emissiveColor.set(0.55, 0.1, 0.08);
+      dummy.bodyMaterial.emissiveColor.set(0.55, 0.1, 0.07);
+      dummy.headMaterial.emissiveColor.set(0.68, 0.12, 0.08);
     }
 
     return {
@@ -124,8 +157,11 @@ export class TargetDummyManager {
     this.disposed = true;
 
     for (const dummy of this.dummies.values()) {
-      for (const part of dummy.parts) {
-        part.dispose();
+      for (const hitbox of dummy.hitboxes) {
+        hitbox.dispose();
+      }
+      for (const visual of dummy.visuals) {
+        visual.dispose();
       }
       dummy.bodyMaterial.dispose();
       dummy.headMaterial.dispose();
@@ -133,6 +169,9 @@ export class TargetDummyManager {
     }
     this.dummies.clear();
     this.sharedLegMaterial.dispose();
+    this.sharedBootMaterial.dispose();
+    this.sharedVestTrimMaterial.dispose();
+    this.sharedHelmetMaterial.dispose();
     this.baseMaterial.dispose();
   }
 
@@ -140,31 +179,28 @@ export class TargetDummyManager {
     const root = new TransformNode(id, scene);
     root.position.set(x, y, z);
 
-    const headMaterial = new StandardMaterial(`${id}-head-mat`, scene);
-    headMaterial.diffuseColor = new Color3(0.84, 0.72, 0.56);
-    headMaterial.specularColor = new Color3(0.08, 0.08, 0.08);
-
-    const bodyMaterial = new StandardMaterial(`${id}-body-mat`, scene);
-    bodyMaterial.diffuseColor = new Color3(0.32, 0.38, 0.28);
-    bodyMaterial.specularColor = new Color3(0.08, 0.08, 0.08);
-
-    const parts: Mesh[] = [];
-
-    // Taban plakası (pickable değil, görsel destek)
-    const base = MeshBuilder.CreateCylinder(
-      `${id}-base`,
-      { diameter: 0.75, height: 0.08, tessellation: 12 },
+    const headMaterial = this.createPbr(
+      `${id}-head-mat`,
       scene,
+      new Color3(0.82, 0.68, 0.54),
+      0.0,
+      0.74,
     );
-    base.parent = root;
-    base.position.set(0, 0.04, 0);
-    base.material = this.baseMaterial;
-    base.isPickable = false;
-    base.checkCollisions = false;
-    parts.push(base);
+    const bodyMaterial = this.createPbr(
+      `${id}-body-mat`,
+      scene,
+      new Color3(0.32, 0.39, 0.28),
+      0.06,
+      0.78,
+    );
 
-    // BACAKLAR (ayrı hitbox: legs)
-    const leftLeg = this.createHitboxPart(
+    const hitboxes: Mesh[] = [];
+    const visuals: Mesh[] = [];
+
+    // ------------------------------------------------------------------
+    // 1) Sabit ölçülü görünmez hitbox kutuları (ölçüler ve pozisyonlar korunur)
+    // ------------------------------------------------------------------
+    const leftLegHitbox = this.createHitboxPart(
       `${id}-leg-l`,
       scene,
       root,
@@ -172,10 +208,9 @@ export class TargetDummyManager {
       -0.14,
       0.47,
       0,
-      this.sharedLegMaterial,
       { dummyId: id, hitZone: 'legs' },
     );
-    const rightLeg = this.createHitboxPart(
+    const rightLegHitbox = this.createHitboxPart(
       `${id}-leg-r`,
       scene,
       root,
@@ -183,13 +218,9 @@ export class TargetDummyManager {
       0.14,
       0.47,
       0,
-      this.sharedLegMaterial,
       { dummyId: id, hitZone: 'legs' },
     );
-    parts.push(leftLeg, rightLeg);
-
-    // GÖVDE (ayrı hitbox: body)
-    const torso = this.createHitboxPart(
+    const torsoHitbox = this.createHitboxPart(
       `${id}-body`,
       scene,
       root,
@@ -197,13 +228,9 @@ export class TargetDummyManager {
       0,
       1.19,
       0,
-      bodyMaterial,
       { dummyId: id, hitZone: 'body' },
     );
-    parts.push(torso);
-
-    // KAFA (ayrı hitbox: head)
-    const head = this.createHitboxPart(
+    const headHitbox = this.createHitboxPart(
       `${id}-head`,
       scene,
       root,
@@ -211,15 +238,120 @@ export class TargetDummyManager {
       0,
       1.68,
       0,
-      headMaterial,
       { dummyId: id, hitZone: 'head' },
     );
-    parts.push(head);
+    hitboxes.push(leftLegHitbox, rightLegHitbox, torsoHitbox, headHitbox);
+
+    // ------------------------------------------------------------------
+    // 2) Hitbox'larla hizalı, silindirik gövde/kafa ve ince ayaklı temiz görsel model
+    // ------------------------------------------------------------------
+    // Çelik taban diski
+    const base = MeshBuilder.CreateCylinder(
+      `${id}-base`,
+      { diameterBottom: 0.74, diameterTop: 0.68, height: 0.06, tessellation: 18 },
+      scene,
+    );
+    this.attachVisual(base, root, 0, 0.03, 0, this.baseMaterial, visuals);
+
+    // İnce silindirik bacaklar, diz halkaları ve taktik botlar (legs hitbox hizalı: x=±0.14, y=0.47, h=0.78)
+    for (const [sideTag, lx] of [
+      ['l', -0.14],
+      ['r', 0.14],
+    ] as const) {
+      const leg = MeshBuilder.CreateCylinder(
+        `${id}-vis-leg-${sideTag}`,
+        { diameterTop: 0.135, diameterBottom: 0.095, height: 0.72, tessellation: 14 },
+        scene,
+      );
+      this.attachVisual(leg, root, lx, 0.47, 0, this.sharedLegMaterial, visuals);
+
+      const knee = MeshBuilder.CreateCylinder(
+        `${id}-vis-knee-${sideTag}`,
+        { diameter: 0.125, height: 0.075, tessellation: 12 },
+        scene,
+      );
+      this.attachVisual(knee, root, lx, 0.48, 0, this.sharedVestTrimMaterial, visuals);
+
+      const boot = MeshBuilder.CreateCylinder(
+        `${id}-vis-boot-${sideTag}`,
+        { diameterTop: 0.11, diameterBottom: 0.125, height: 0.14, tessellation: 12 },
+        scene,
+      );
+      boot.scaling.set(0.95, 1, 1.35);
+      this.attachVisual(boot, root, lx, 0.13, -0.02, this.sharedBootMaterial, visuals);
+    }
+
+    // İnce bel / kalça bağlantısı
+    const pelvis = MeshBuilder.CreateCylinder(
+      `${id}-vis-pelvis`,
+      { diameterTop: 0.36, diameterBottom: 0.34, height: 0.14, tessellation: 14 },
+      scene,
+    );
+    pelvis.scaling.set(1.0, 1.0, 0.64);
+    this.attachVisual(pelvis, root, 0, 0.87, 0, this.sharedVestTrimMaterial, visuals);
+
+    // Silindirik gövde + taktik yelek + yuvarlatılmış omuzlar (body hitbox hizalı: y=1.19, w=0.54, h=0.66, d=0.28)
+    const torso = MeshBuilder.CreateCylinder(
+      `${id}-vis-torso`,
+      { diameterTop: 0.46, diameterBottom: 0.37, height: 0.58, tessellation: 16 },
+      scene,
+    );
+    torso.scaling.set(1.0, 1.0, 0.6);
+    this.attachVisual(torso, root, 0, 1.19, 0, bodyMaterial, visuals);
+
+    // Omuz köprüsü (silindirik kapsül)
+    const shoulders = MeshBuilder.CreateCapsule(
+      `${id}-vis-shoulders`,
+      { radius: 0.088, height: 0.52, tessellation: 12 },
+      scene,
+    );
+    shoulders.rotation.z = Math.PI / 2;
+    this.attachVisual(shoulders, root, 0, 1.43, 0, bodyMaterial, visuals);
+
+    // Göğüs zırh plakası (ön ve arka, gövde silüetini belirginleştirir)
+    const chestPlate = MeshBuilder.CreateCylinder(
+      `${id}-vis-vest`,
+      { diameterTop: 0.38, diameterBottom: 0.34, height: 0.36, tessellation: 14 },
+      scene,
+    );
+    chestPlate.scaling.set(1.02, 1.0, 0.72);
+    this.attachVisual(chestPlate, root, 0, 1.23, 0, this.sharedVestTrimMaterial, visuals);
+
+    // Boyun silindiri
+    const neck = MeshBuilder.CreateCylinder(
+      `${id}-vis-neck`,
+      { diameter: 0.115, height: 0.11, tessellation: 12 },
+      scene,
+    );
+    this.attachVisual(neck, root, 0, 1.53, 0, headMaterial, visuals);
+
+    // Silindirik / yuvarlatılmış kafa + taktik miğfer (head hitbox hizalı: y=1.68, w=0.28, h=0.30, d=0.28)
+    const head = MeshBuilder.CreateCapsule(
+      `${id}-vis-head`,
+      { radius: 0.115, height: 0.27, tessellation: 16 },
+      scene,
+    );
+    this.attachVisual(head, root, 0, 1.675, 0, headMaterial, visuals);
+
+    const helmet = MeshBuilder.CreateSphere(
+      `${id}-vis-helmet`,
+      { diameter: 0.258, segments: 12, slice: 0.56 },
+      scene,
+    );
+    this.attachVisual(helmet, root, 0, 1.71, 0, this.sharedHelmetMaterial, visuals);
+
+    const helmetRim = MeshBuilder.CreateCylinder(
+      `${id}-vis-helmet-rim`,
+      { diameter: 0.256, height: 0.032, tessellation: 14 },
+      scene,
+    );
+    this.attachVisual(helmetRim, root, 0, 1.715, 0, this.sharedVestTrimMaterial, visuals);
 
     this.dummies.set(id, {
       id,
       root,
-      parts,
+      hitboxes,
+      visuals,
       hp: DEFAULT_DUMMY_HP,
       maxHp: DEFAULT_DUMMY_HP,
       respawnTimer: 0,
@@ -237,26 +369,60 @@ export class TargetDummyManager {
     x: number,
     y: number,
     z: number,
-    material: StandardMaterial,
     metadata: TargetDummyMetadata,
   ): Mesh {
     const mesh = MeshBuilder.CreateBox(name, size, scene);
     mesh.parent = parent;
     mesh.position.set(x, y, z);
-    mesh.material = material;
     mesh.metadata = metadata;
     mesh.isPickable = true;
     mesh.checkCollisions = true;
+    // Görünmez hitbox: isVisible=true kalır (raycast çalışır), visibility=0 ile çizilmez
+    mesh.visibility = 0;
     return mesh;
   }
 
+  private attachVisual(
+    mesh: Mesh,
+    parent: TransformNode,
+    x: number,
+    y: number,
+    z: number,
+    material: PBRMaterial,
+    list: Mesh[],
+  ): void {
+    mesh.parent = parent;
+    mesh.position.set(x, y, z);
+    mesh.material = material;
+    mesh.isPickable = false;
+    mesh.checkCollisions = false;
+    mesh.receiveShadows = true;
+    list.push(mesh);
+  }
+
+  private createPbr(
+    name: string,
+    scene: Scene,
+    color: Color3,
+    metallic: number,
+    roughness: number,
+  ): PBRMaterial {
+    const mat = new PBRMaterial(name, scene);
+    mat.albedoColor = color;
+    mat.metallic = metallic;
+    mat.roughness = roughness;
+    mat.environmentIntensity = 0.65;
+    return mat;
+  }
+
   private setDummyActive(dummy: DummyInstance, active: boolean): void {
-    for (const part of dummy.parts) {
-      part.isVisible = active;
-      if (part.metadata) {
-        part.isPickable = active;
-        part.checkCollisions = active;
-      }
+    for (const hitbox of dummy.hitboxes) {
+      hitbox.isVisible = active;
+      hitbox.isPickable = active;
+      hitbox.checkCollisions = active;
+    }
+    for (const visual of dummy.visuals) {
+      visual.isVisible = active;
     }
   }
 }

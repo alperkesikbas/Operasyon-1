@@ -447,46 +447,115 @@ export class MapDetailsBuilder {
       this.finalize(rim, false);
     });
 
-    // 2) Duvar üstlerinden taşan düşük poligonlu yeşil palmiye ve zeytin ağaçları
-    const trees: Array<[number, number, number]> = [
-      [-15.5, 10.5, 8.2], // Mid sol duvar arkasından taşan yeşil dallar
-      [-15.0, -7.5, 7.6],
-      [18.8, 13.5, 8.6], // Sağ duvar arkasından taşan palmiye
-      [-7.0, 21.0, 8.8], // Mid kemer arkasından görünen yeşil tepe
-      [8.5, 22.5, 9.2],
-      [28.5, 36.0, 9.5],
-      [-26.0, 36.5, 9.0],
+    // 2) Duvar üstlerinden taşan çarpışmasız palmiye, zeytin ağaçları ve duvar üstü yeşillikleri
+    const palms: Array<[number, number, number, number]> = [
+      // [x, z, height, leanDir]
+      [-14.6, 10.2, 8.2, 1], // Mid sol duvar arkasından avluya uzanan palmiye
+      [-14.2, -7.2, 7.6, 1],
+      [18.2, 12.8, 8.6, -1], // Sağ duvar arkasından taşan palmiye
+      [-6.8, 19.6, 8.8, 0.5], // Mid kemer arkasından görünen yeşil tepe
+      [8.2, 20.8, 9.2, -0.5],
+      [28.0, 35.5, 9.5, -0.7],
+      [-25.5, 35.8, 9.0, 0.7],
+      [18.4, -5.8, 7.9, -1], // A Long duvarı üstünden sarkan palmiye
     ];
-    trees.forEach(([x, z, height], idx) => {
+    palms.forEach(([x, z, height, leanDir], idx) => {
       const trunk = MeshBuilder.CreateCylinder(
         `palm-trunk-${idx}`,
-        { diameterBottom: 0.55, diameterTop: 0.3, height, tessellation: 7 },
+        { diameterBottom: 0.52, diameterTop: 0.26, height, tessellation: 8 },
         this.scene,
       );
       trunk.position.set(x, height / 2, z);
-      trunk.rotation.z = (idx % 2 === 0 ? 1 : -1) * 0.08;
+      trunk.rotation.z = leanDir * 0.1;
       trunk.material = this.materials.palmTrunk;
       this.finalize(trunk, false);
 
-      // 5 yönlü palmiye/ağaç taç kümesi (doğal organik görünüm)
-      const crownOffsets: Array<[number, number, number, number]> = [
-        [0, 0.5, 0, 2.7],
-        [1.3, -0.1, 0.6, 2.1],
-        [-1.3, 0.0, -0.5, 2.2],
-        [0.5, -0.2, -1.3, 2.0],
-        [-0.6, 0.1, 1.3, 2.1],
-      ];
-      crownOffsets.forEach(([ox, oy, oz, dia], cIdx) => {
-        const crown = MeshBuilder.CreateIcoSphere(
-          `palm-crown-${idx}-${cIdx}`,
-          { radius: dia * 0.5, subdivisions: 1 },
+      // Taç merkezi (gövde eğimine göre duvar üstüne doğru taşar)
+      const topX = x - leanDir * height * 0.095;
+      const topY = height + 0.15;
+
+      // 6 adet yay şeklinde uzanan palmiye yaprağı (çarpışmasız, hafif gölge düşürür)
+      const frondCount = 6;
+      for (let f = 0; f < frondCount; f += 1) {
+        const angle = (f / frondCount) * Math.PI * 2 + idx * 0.55;
+        const frond = MeshBuilder.CreateBox(
+          `palm-frond-${idx}-${f}`,
+          { width: 0.52, height: 0.09, depth: 2.85 },
           this.scene,
         );
-        crown.position.set(x + ox, height + oy, z + oz);
-        crown.scaling.set(1.25, 0.72, 1.25);
-        crown.material = this.materials.foliage;
-        this.finalize(crown, false);
-      });
+        frond.position.set(
+          topX + Math.sin(angle) * 1.28,
+          topY + 0.12 - (f % 2) * 0.16,
+          z + Math.cos(angle) * 1.28,
+        );
+        frond.rotation.y = angle;
+        frond.rotation.x = 0.28 + (f % 2) * 0.14;
+        frond.material = f % 2 === 0 ? this.materials.foliage : this.materials.foliageLight;
+        this.finalize(frond, true);
+      }
+
+      // Palmiye merkezi yumuşak yaprak kümesi
+      const core = MeshBuilder.CreateIcoSphere(
+        `palm-core-${idx}`,
+        { radius: 0.85, subdivisions: 1 },
+        this.scene,
+      );
+      core.position.set(topX, topY + 0.28, z);
+      core.scaling.set(1.2, 0.72, 1.2);
+      core.material = this.materials.foliageLight;
+      this.finalize(core, true);
+    });
+
+    // 3) Duvar üstlerinden taşan zeytin ağacı ve Akdeniz çalı/sarmaşık kümeleri (tamamen çarpışmasız)
+    const wallBushes: Array<[number, number, number, number, boolean]> = [
+      // [x, y, z, radius, hasBlossom]
+      [-11.4, 5.5, 1.2, 1.35, true],
+      [-11.3, 5.35, 6.6, 1.2, false],
+      [-11.4, 5.4, -10.8, 1.25, false],
+      [15.4, 5.95, -1.8, 1.45, true],
+      [15.3, 5.85, 7.6, 1.3, false],
+      [-6.2, 5.55, 13.6, 1.35, true],
+      [6.4, 5.55, 13.6, 1.25, false],
+      [-18.5, 5.8, 32.0, 1.5, false],
+      [23.5, 5.9, 32.0, 1.45, true],
+    ];
+    wallBushes.forEach(([x, y, z, radius, hasBlossom], idx) => {
+      const mainCluster = MeshBuilder.CreateIcoSphere(
+        `wall-foliage-${idx}`,
+        { radius, subdivisions: 1 },
+        this.scene,
+      );
+      mainCluster.position.set(x, y, z);
+      mainCluster.scaling.set(1.3, 0.78, 1.25);
+      mainCluster.material = idx % 2 === 0 ? this.materials.foliage : this.materials.foliageLight;
+      this.finalize(mainCluster, true);
+
+      // Duvar kenarından hafifçe sarkan alt yaprak kümesi
+      const overhang = MeshBuilder.CreateIcoSphere(
+        `wall-foliage-drop-${idx}`,
+        { radius: radius * 0.68, subdivisions: 1 },
+        this.scene,
+      );
+      overhang.position.set(
+        x + (x < 0 ? 0.55 : -0.55),
+        y - 0.55,
+        z + (idx % 2 === 0 ? 0.45 : -0.45),
+      );
+      overhang.scaling.set(1.1, 0.85, 1.1);
+      overhang.material = idx % 2 === 0 ? this.materials.foliageLight : this.materials.foliage;
+      this.finalize(overhang, true);
+
+      if (hasBlossom) {
+        const blossom = MeshBuilder.CreateIcoSphere(
+          `wall-foliage-blossom-${idx}`,
+          { radius: radius * 0.42, subdivisions: 1 },
+          this.scene,
+        );
+        blossom.position.set(x + (x < 0 ? 0.42 : -0.42), y + 0.12, z + 0.35);
+        blossom.scaling.set(1.2, 0.7, 1.1);
+        blossom.material = this.materials.foliageAccent;
+        this.finalize(blossom, false);
+      }
     });
   }
 
