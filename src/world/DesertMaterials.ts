@@ -25,6 +25,7 @@ export class DesertMaterials {
       plaster: this.createPlasterMaterial('mat-plaster', scene),
       trim: this.createTrimMaterial('mat-trim', scene),
       concrete: this.createConcreteMaterial('mat-concrete', scene),
+      cobblestone: this.createSandstoneMaterial('mat-cobblestone', scene, '#bfa783', '#8c7656', 3, 3),
       woodCrate: this.createWoodCrateMaterial('mat-wood-crate', scene),
       woodDark: this.createWoodDarkMaterial('mat-wood-dark', scene),
       siteA: this.createSiteSignMaterial('mat-site-a', scene, 'A', '#b83227'),

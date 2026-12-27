@@ -11,6 +11,7 @@ export type MaterialKind =
   | 'sandstoneDark'
   | 'trim'
   | 'concrete'
+  | 'cobblestone'
   | 'woodCrate'
   | 'woodDark'
   | 'plaster'
@@ -212,28 +213,28 @@ export const DESERT_MAP_DATA: DesertMapDefinition = {
     {
       id: 'perimeter-north',
       zone: 'a_site',
-      material: 'sandstone',
+      material: 'plaster',
       position: { x: 0, y: 3.5, z: 33 },
       size: { width: 68, height: 7, depth: 2 },
     },
     {
       id: 'perimeter-south',
       zone: 'mid',
-      material: 'sandstone',
+      material: 'plaster',
       position: { x: 0, y: 3.5, z: -33 },
       size: { width: 68, height: 7, depth: 2 },
     },
     {
       id: 'perimeter-east',
       zone: 'a_long',
-      material: 'sandstone',
+      material: 'plaster',
       position: { x: 33, y: 3.5, z: 0 },
       size: { width: 2, height: 7, depth: 66 },
     },
     {
       id: 'perimeter-west',
       zone: 'b_tunnels',
-      material: 'sandstone',
+      material: 'plaster',
       position: { x: -33, y: 3.5, z: 0 },
       size: { width: 2, height: 7, depth: 66 },
     },
@@ -241,11 +242,11 @@ export const DESERT_MAP_DATA: DesertMapDefinition = {
     // =========================================================================
     // 1. A LONG (Sağ kanat — Uzun açık çatışma koridoru)
     // =========================================================================
-    // A Long ile Mid/Short arasını ayıran uzun kumtaşı duvar
+    // A Long ile Mid/Short arasını ayıran uzun sıvalı duvar
     {
       id: 'along-west-wall-south',
       zone: 'a_long',
-      material: 'sandstone',
+      material: 'plaster',
       position: { x: 16, y: 3.0, z: -10 },
       size: { width: 1.6, height: 6.0, depth: 18 },
     },
@@ -253,16 +254,16 @@ export const DESERT_MAP_DATA: DesertMapDefinition = {
       id: 'along-west-wall-north',
       zone: 'a_long',
       material: 'plaster',
-      position: { x: 16, y: 3.2, z: 5 },
-      size: { width: 1.6, height: 6.4, depth: 12 },
+      position: { x: 16, y: 3.0, z: 5 },
+      size: { width: 1.6, height: 6.0, depth: 12 },
     },
-    // A Long duvar üstü taş korniş şeridi
+    // A Long duvar üstü taş korniş şeridi (duvarla tam hizalı, taşma yok)
     {
       id: 'along-cornice',
       zone: 'a_long',
       material: 'trim',
-      position: { x: 16, y: 6.2, z: -2.5 },
-      size: { width: 2.0, height: 0.45, depth: 31 },
+      position: { x: 16, y: 6.18, z: -4.0 },
+      size: { width: 1.9, height: 0.36, depth: 30 },
     },
     // A Long siperleri (beton barikatlar ve ahşap sandıklar)
     {
@@ -312,14 +313,14 @@ export const DESERT_MAP_DATA: DesertMapDefinition = {
     {
       id: 'mid-south-wall-left',
       zone: 'mid',
-      material: 'sandstone',
+      material: 'plaster',
       position: { x: -8.2, y: 2.8, z: -15 },
       size: { width: 7.2, height: 5.6, depth: 1.6 },
     },
     {
       id: 'mid-south-wall-right',
       zone: 'mid',
-      material: 'sandstone',
+      material: 'plaster',
       position: { x: 10.2, y: 2.8, z: -15 },
       size: { width: 11.0, height: 5.6, depth: 1.6 },
     },
@@ -367,7 +368,7 @@ export const DESERT_MAP_DATA: DesertMapDefinition = {
     {
       id: 'mid-curb-west',
       zone: 'mid',
-      material: 'trim',
+      material: 'cobblestone',
       position: { x: -9.5, y: 0.18, z: 5.0 },
       size: { width: 2.2, height: 0.36, depth: 10.0 },
     },
@@ -392,11 +393,11 @@ export const DESERT_MAP_DATA: DesertMapDefinition = {
     // =========================================================================
     // 3. SHORT (Mid'den A Site'a çıkan yüksek taş geçit)
     // =========================================================================
-    // Mid'den Short'a çıkış taş rampası
+    // Mid'den Short'a çıkış parke taş rampası
     {
       id: 'short-ramp',
       zone: 'short',
-      material: 'sandstoneDark',
+      material: 'cobblestone',
       position: { x: 10.5, y: 1.05, z: -5.5 },
       size: { width: 4.4, height: 0.45, depth: 8.6 },
       rotationX: -0.25,
@@ -405,7 +406,7 @@ export const DESERT_MAP_DATA: DesertMapDefinition = {
     {
       id: 'short-walkway',
       zone: 'short',
-      material: 'sandstoneDark',
+      material: 'cobblestone',
       position: { x: 11.2, y: 1.1, z: 5.5 },
       size: { width: 5.6, height: 2.2, depth: 14.0 },
     },
@@ -413,7 +414,7 @@ export const DESERT_MAP_DATA: DesertMapDefinition = {
     {
       id: 'short-parapet',
       zone: 'short',
-      material: 'trim',
+      material: 'plaster',
       position: { x: 8.6, y: 2.75, z: 5.0 },
       size: { width: 0.55, height: 1.1, depth: 12.5 },
     },
@@ -430,7 +431,7 @@ export const DESERT_MAP_DATA: DesertMapDefinition = {
     {
       id: 'short-to-asite-ramp',
       zone: 'short',
-      material: 'sandstoneDark',
+      material: 'cobblestone',
       position: { x: 13.0, y: 1.55, z: 14.5 },
       size: { width: 4.2, height: 0.45, depth: 5.0 },
       rotationX: 0.24,
@@ -439,18 +440,18 @@ export const DESERT_MAP_DATA: DesertMapDefinition = {
     // =========================================================================
     // 4. B TUNNELS (Sol kanat — Birbirine bağlı taş tüneller)
     // =========================================================================
-    // Tünel doğu duvarı (Mid'e bakan duvar, orta kemer boşluğu bırakılmış)
+    // Tünel doğu duvarı (Mid'e bakan sıvalı duvar, orta kemer boşluğu bırakılmış)
     {
       id: 'btunnel-east-wall-south',
       zone: 'b_tunnels',
-      material: 'sandstone',
+      material: 'plaster',
       position: { x: -12, y: 2.8, z: -10.5 },
       size: { width: 1.6, height: 5.6, depth: 11.0 },
     },
     {
       id: 'btunnel-east-wall-north',
       zone: 'b_tunnels',
-      material: 'sandstone',
+      material: 'plaster',
       position: { x: -12, y: 2.8, z: 7.2 },
       size: { width: 1.6, height: 5.6, depth: 12.4 },
     },
@@ -501,7 +502,7 @@ export const DESERT_MAP_DATA: DesertMapDefinition = {
     {
       id: 'asite-platform',
       zone: 'a_site',
-      material: 'trim',
+      material: 'cobblestone',
       position: { x: 21.5, y: 0.45, z: 22.5 },
       size: { width: 14.0, height: 0.9, depth: 12.0 },
     },
@@ -509,7 +510,7 @@ export const DESERT_MAP_DATA: DesertMapDefinition = {
     {
       id: 'asite-ramp-west',
       zone: 'a_site',
-      material: 'trim',
+      material: 'cobblestone',
       position: { x: 12.6, y: 0.42, z: 22.5 },
       size: { width: 4.2, height: 0.35, depth: 5.0 },
       rotationZ: 0.21,
@@ -518,7 +519,7 @@ export const DESERT_MAP_DATA: DesertMapDefinition = {
     {
       id: 'asite-ramp-south',
       zone: 'a_site',
-      material: 'trim',
+      material: 'cobblestone',
       position: { x: 23.0, y: 0.42, z: 14.7 },
       size: { width: 5.2, height: 0.35, depth: 4.0 },
       rotationX: -0.22,
@@ -598,14 +599,14 @@ export const DESERT_MAP_DATA: DesertMapDefinition = {
     {
       id: 'bsite-south-wall-west',
       zone: 'b_site',
-      material: 'sandstone',
+      material: 'plaster',
       position: { x: -28.6, y: 2.8, z: 13 },
       size: { width: 7.4, height: 5.6, depth: 1.5 },
     },
     {
       id: 'bsite-south-wall-east',
       zone: 'b_site',
-      material: 'sandstone',
+      material: 'plaster',
       position: { x: -14.8, y: 2.8, z: 13 },
       size: { width: 8.6, height: 5.6, depth: 1.5 },
     },
@@ -613,7 +614,7 @@ export const DESERT_MAP_DATA: DesertMapDefinition = {
     {
       id: 'bsite-back-platform',
       zone: 'b_site',
-      material: 'sandstoneDark',
+      material: 'cobblestone',
       position: { x: -26.5, y: 0.65, z: 28.0 },
       size: { width: 9.0, height: 1.3, depth: 6.0 },
     },

@@ -12,6 +12,7 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { DefaultRenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline';
 import { Scene } from '@babylonjs/core/scene';
 import {
   ArchwayData,
@@ -21,6 +22,7 @@ import {
   MaterialKind,
 } from '../data/desertMap.data';
 import { buildArchGeometry } from './ArchGeometry';
+import { MapDetailsBuilder } from './MapDetailsBuilder';
 import { MaterialLibrary, WALL_AO_HEIGHT } from './MaterialLibrary';
 import { computeWorldBoxUvs } from './WorldUvMapping';
 
@@ -35,12 +37,12 @@ function lerpRgb(a: RgbTuple, b: RgbTuple, t: number): RgbTuple {
  * Yükseklik açısı (-1..1) ve güneşe yakınlığa (0..1) göre sıcak çöl ufku → berrak mavi gökyüzü rengi.
  */
 function skyColorAt(elevation: number, sunDot: number): RgbTuple {
-  const groundHaze: RgbTuple = [0.82, 0.71, 0.54];
-  const horizonWarm: RgbTuple = [0.94, 0.85, 0.7];
-  const lowSky: RgbTuple = [0.74, 0.85, 0.95];
-  const midSky: RgbTuple = [0.44, 0.7, 0.94];
-  const highSky: RgbTuple = [0.24, 0.54, 0.88];
-  const zenith: RgbTuple = [0.16, 0.42, 0.8];
+  const groundHaze: RgbTuple = [0.84, 0.74, 0.58];
+  const horizonWarm: RgbTuple = [0.95, 0.87, 0.73];
+  const lowSky: RgbTuple = [0.72, 0.85, 0.96];
+  const midSky: RgbTuple = [0.4, 0.68, 0.95];
+  const highSky: RgbTuple = [0.21, 0.51, 0.88];
+  const zenith: RgbTuple = [0.14, 0.39, 0.79];
 
   let base: RgbTuple;
   if (elevation < 0) {
@@ -56,7 +58,7 @@ function skyColorAt(elevation: number, sunDot: number): RgbTuple {
   }
 
   if (sunDot > 0 && elevation > -0.05) {
-    const halo = Math.pow(sunDot, 14) * 0.28 + Math.pow(sunDot, 110) * 0.58;
+    const halo = Math.pow(sunDot, 14) * 0.28 + Math.pow(sunDot, 110) * 0.62;
     const sunColor: RgbTuple = [1.0, 0.96, 0.84];
     base = lerpRgb(base, sunColor, Math.min(1, halo));
   }
@@ -65,19 +67,21 @@ function skyColorAt(elevation: number, sunDot: number): RgbTuple {
 
 /**
  * "Kum Hisarı" — Modüler 3 Koridorlu Taktiksel Çöl Haritası.
- * Önbellekli PBR malzemeler, Sobel normal map, dünya ölçekli sünmeyen UV,
- * tek parça kemerler, CS2 tarzı açılı güneş gölgesi ve sıcak ufuklu mavi gökyüzü ile haritayı kurar.
+ * Poly Haven 1K PBR dokular, mimari detaylar (pervaz, kepenkli pencere, tente, varil,
+ * palmiye ve uzak şehir silüetleri), güçlü çapraz güneş/gölge kontrastı ve hafif ACES bloom ile kurulur.
  */
 export class DesertMapBuilder {
   public readonly camera: FreeCamera | null;
   public readonly mapData: DesertMapDefinition;
 
   private readonly materials: MaterialLibrary;
+  private readonly details: MapDetailsBuilder;
   private readonly meshes: Mesh[] = [];
   private readonly nodes: TransformNode[] = [];
   private readonly hemiLight: HemisphericLight;
   private readonly sunLight: DirectionalLight;
   private readonly shadowGenerator: ShadowGenerator;
+  private pipeline: DefaultRenderingPipeline | null = null;
   private disposed = false;
 
   constructor(
@@ -89,18 +93,18 @@ export class DesertMapBuilder {
     this.materials = new MaterialLibrary(scene, mapData.groundSize);
 
     // Sis yalnızca uzak mesafede hafifçe devreye girer (harita içi net, ufuk puslu)
-    scene.clearColor = new Color4(0.62, 0.76, 0.92, 1);
+    scene.clearColor = new Color4(0.56, 0.74, 0.93, 1);
     scene.fogMode = Scene.FOGMODE_LINEAR;
-    scene.fogStart = 75;
-    scene.fogEnd = 320;
-    scene.fogColor = new Color3(0.9, 0.84, 0.72);
+    scene.fogStart = 85;
+    scene.fogEnd = 330;
+    scene.fogColor = new Color3(0.91, 0.84, 0.72);
 
     // CS2 tarzı temiz sinematik renk dengesi (ACES Tone Mapping)
     const imgProc = scene.imageProcessingConfiguration;
     imgProc.toneMappingEnabled = true;
     imgProc.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
-    imgProc.contrast = 1.15;
-    imgProc.exposure = 1.08;
+    imgProc.contrast = 1.22;
+    imgProc.exposure = 1.06;
 
     if (createPreviewCamera) {
       this.camera = new FreeCamera('desert-preview-camera', new Vector3(-5.2, 3.6, -12.8), scene);
@@ -113,37 +117,46 @@ export class DesertMapBuilder {
       this.camera = null;
     }
 
-    // Gölgelerin zifiri siyah olmaması için gökyüzü mavisi + sıcak kum yansıması dolgu ışığı
+    // Gölgeli alanlar için serin gökyüzü mavisi + sıcak kum yansıması dolgu ışığı (dengeli kontrast)
     this.hemiLight = new HemisphericLight('desert-sky-light', new Vector3(0.2, 1, -0.15), scene);
-    this.hemiLight.intensity = 0.74;
-    this.hemiLight.diffuse = new Color3(0.8, 0.88, 1.0);
-    this.hemiLight.groundColor = new Color3(0.66, 0.53, 0.36);
+    this.hemiLight.intensity = 0.54;
+    this.hemiLight.diffuse = new Color3(0.66, 0.82, 1.0);
+    this.hemiLight.groundColor = new Color3(0.56, 0.44, 0.3);
     this.hemiLight.specular = new Color3(0, 0, 0);
 
-    // Sıcak, alçak açılı güneş (~37° yükseklik) → zeminde uzun, belirgin çapraz gölgeler
-    const sunDir = new Vector3(-0.66, -0.6, 0.45).normalize();
+    // Güçlü, ~40° çapraz açılı sıcak çöl güneşi → belirgin ve keskin çapraz gölgeler
+    const sunDir = new Vector3(-0.62, -0.64, 0.45).normalize();
     this.sunLight = new DirectionalLight('desert-sun-light', sunDir, scene);
-    this.sunLight.position = sunDir.scale(-70);
-    this.sunLight.intensity = 2.7;
-    this.sunLight.diffuse = new Color3(1.0, 0.9, 0.74);
-    this.sunLight.specular = new Color3(0.9, 0.82, 0.68);
+    this.sunLight.position = sunDir.scale(-75);
+    this.sunLight.intensity = 3.45;
+    this.sunLight.diffuse = new Color3(1.0, 0.91, 0.76);
+    this.sunLight.specular = new Color3(1.0, 0.92, 0.78);
+    this.sunLight.shadowOrthoScale = 0.06;
     this.sunLight.autoUpdateExtends = true;
     this.sunLight.autoCalcShadowZBounds = true;
 
-    // Mobil uyumlu keskin gölge haritası (1024px PCF). Harita statik olduğu için
-    // gölge haritası sahne hazır olduktan sonra yalnızca BİR KEZ çizilir (her karede değil).
-    this.shadowGenerator = new ShadowGenerator(1024, this.sunLight);
+    // 2048x2048 PCF keskin gölge haritası (statik harita için sahne hazır olunca 1 kez çizilir → 60 FPS mobil)
+    this.shadowGenerator = new ShadowGenerator(2048, this.sunLight);
     this.shadowGenerator.usePercentageCloserFiltering = true;
-    this.shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_LOW;
-    this.shadowGenerator.bias = 0.0006;
-    this.shadowGenerator.normalBias = 0.015;
-    this.shadowGenerator.darkness = 0.12;
+    this.shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
+    this.shadowGenerator.bias = 0.0005;
+    this.shadowGenerator.normalBias = 0.014;
+    this.shadowGenerator.darkness = 0.06;
     this.shadowGenerator.transparencyShadow = false;
+
+    this.details = new MapDetailsBuilder(
+      scene,
+      this.materials,
+      this.shadowGenerator,
+      (mesh, kind) => this.applyWorldUvs(mesh, kind),
+    );
 
     this.buildSkyDome(scene);
     this.buildGround(scene);
     this.buildBlocks(scene);
     this.buildArches(scene);
+    this.details.decorateWalls(this.mapData.blocks);
+    this.details.buildAll();
     this.buildEdgeRubble(scene);
     this.buildDistantMountains(scene);
 
@@ -156,11 +169,12 @@ export class DesertMapBuilder {
         shadowMap.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
         shadowMap.resetRefreshCounter();
       }
+      this.setupPostProcessing(scene);
     });
   }
 
   public getMeshCount(): number {
-    return this.meshes.length;
+    return this.meshes.length + this.details.getMeshes().length;
   }
 
   public dispose(): void {
@@ -169,6 +183,9 @@ export class DesertMapBuilder {
     }
     this.disposed = true;
 
+    this.pipeline?.dispose();
+    this.pipeline = null;
+    this.details.dispose();
     this.shadowGenerator.dispose();
     this.sunLight.dispose();
     this.hemiLight.dispose();
@@ -185,6 +202,30 @@ export class DesertMapBuilder {
     this.nodes.length = 0;
 
     this.materials.dispose();
+  }
+
+  private setupPostProcessing(scene: Scene): void {
+    if (this.disposed || this.pipeline || scene.cameras.length === 0) {
+      return;
+    }
+    try {
+      const pipeline = new DefaultRenderingPipeline('desert-post-pipeline', true, scene, scene.cameras);
+      pipeline.samples = 1;
+      pipeline.fxaaEnabled = true;
+      pipeline.bloomEnabled = true;
+      pipeline.bloomThreshold = 0.9;
+      pipeline.bloomWeight = 0.14;
+      pipeline.bloomKernel = 40;
+      pipeline.bloomScale = 0.5;
+      pipeline.imageProcessingEnabled = true;
+      pipeline.imageProcessing.toneMappingEnabled = true;
+      pipeline.imageProcessing.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
+      pipeline.imageProcessing.contrast = 1.22;
+      pipeline.imageProcessing.exposure = 1.06;
+      this.pipeline = pipeline;
+    } catch {
+      // Desteklenmeyen ortamlarda sahne varsayılan imageProcessing ile devam eder
+    }
   }
 
   /**
@@ -311,6 +352,10 @@ export class DesertMapBuilder {
     mesh.computeWorldMatrix(true);
     mesh.freezeWorldMatrix();
     this.meshes.push(mesh);
+
+    if (block.material === 'concrete' && block.size.height <= 2.0) {
+      this.details.decorateConcreteBarrier(block);
+    }
   }
 
   /**
