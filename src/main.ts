@@ -3,18 +3,25 @@ import { TargetDummyManager } from './combat/TargetDummyManager';
 import { EngineHost } from './core/EngineHost';
 import { ErrorDisplay } from './core/ErrorDisplay';
 import { EventBus } from './core/EventBus';
+import { DEFAULT_MAP_ID, MapId, getMapById, isMapPlayable } from './data/maps.data';
 import { GyroController } from './input/GyroController';
 import { InputManager } from './input/InputManager';
 import { KeyboardMouseProvider } from './input/KeyboardMouseProvider';
 import { TouchInputProvider } from './input/TouchInputProvider';
+import { LobbySceneController } from './lobby/LobbySceneController';
+import { ScoreboardState } from './match/ScoreboardState';
 import { PlayerController } from './player/PlayerController';
 import { GameSettings, SettingsStore } from './settings/settingsStore';
 import { HudLayoutEditor } from './ui/HudLayoutEditor';
 import { LandscapeGuardOverlay, requestLandscapeFullscreen } from './ui/LandscapeGuardOverlay';
+import { LobbyOverlay } from './ui/LobbyOverlay';
 import { MobileControlsOverlay } from './ui/MobileControlsOverlay';
+import { ScoreboardOverlay } from './ui/ScoreboardOverlay';
 import { SettingsOverlay } from './ui/SettingsOverlay';
 import { ShootingController } from './weapons/ShootingController';
 import { DesertMapBuilder } from './world/DesertMapBuilder';
+
+type AppMode = 'lobby' | 'playing';
 
 function formatErrorDetail(error: unknown): string {
   if (error instanceof Error) {
@@ -53,6 +60,9 @@ function bootstrap(): void {
   let desertMap: DesertMapBuilder | null = null;
   let dummies: TargetDummyManager | null = null;
   let audio: AudioManager | null = null;
+  let lobbyScene: LobbySceneController | null = null;
+  let lobbyOverlay: LobbyOverlay | null = null;
+  let scoreboardOverlay: ScoreboardOverlay | null = null;
   let controlsOverlay: MobileControlsOverlay | null = null;
   let settingsOverlay: SettingsOverlay | null = null;
   let hudLayoutEditor: HudLayoutEditor | null = null;
@@ -81,6 +91,12 @@ function bootstrap(): void {
     hudLayoutEditor = null;
     landscapeGuard?.dispose();
     landscapeGuard = null;
+    scoreboardOverlay?.dispose();
+    scoreboardOverlay = null;
+    lobbyOverlay?.dispose();
+    lobbyOverlay = null;
+    lobbyScene?.dispose();
+    lobbyScene = null;
     settingsOverlay?.dispose();
     settingsOverlay = null;
     shooting?.dispose();
@@ -105,6 +121,8 @@ function bootstrap(): void {
   try {
     const isTouchDevice = detectTouchDevice();
     const settingsStore = new SettingsStore({ isTouchDevice });
+    const scoreboardState = new ScoreboardState('Operatör', 'Kumkale');
+    let appMode: AppMode = 'lobby';
 
     host = new EngineHost({
       canvas: canvasElement,
@@ -124,6 +142,11 @@ function bootstrap(): void {
       },
       onToggleSettings: () => {
         settingsOverlay?.toggle();
+      },
+      onToggleScoreboard: () => {
+        if (appMode === 'playing') {
+          scoreboardOverlay?.toggle();
+        }
       },
       onRequestFullscreen: () => {
         void requestLandscapeFullscreen();
@@ -158,6 +181,8 @@ function bootstrap(): void {
       audio,
     });
 
+    lobbyScene = new LobbySceneController(host.scene);
+
     let lastAppliedResolutionScale = -1;
     const applyAllSettings = (settings: Readonly<GameSettings>): void => {
       controlsOverlay?.applyCrosshairSettings(settings.crosshair);
@@ -186,7 +211,8 @@ function bootstrap(): void {
 
     const syncGameplayPaused = (): void => {
       const paused = Boolean(
-        settingsOverlay?.isOpen() ||
+        appMode !== 'playing' ||
+          settingsOverlay?.isOpen() ||
           hudLayoutEditor?.isActive() ||
           landscapeGuard?.isBlocking(),
       );
@@ -194,6 +220,60 @@ function bootstrap(): void {
       touchProvider.setPaused(paused);
       gyroController?.setPaused(paused);
     };
+
+    const enterLobby = (): void => {
+      appMode = 'lobby';
+      scoreboardOverlay?.close();
+      if (typeof document !== 'undefined' && document.pointerLockElement) {
+        try {
+          document.exitPointerLock?.();
+        } catch {
+          // Desteklenmeyen ortamlarda sessizce geç
+        }
+      }
+      controlsOverlay?.setVisible(false);
+      settingsOverlay?.setInMatch(false);
+      lobbyScene?.setActive(true);
+      lobbyOverlay?.setVisible(true);
+      syncGameplayPaused();
+    };
+
+    const startSelectedMap = (mapId: MapId): void => {
+      if (!isMapPlayable(mapId)) {
+        return;
+      }
+      const mapEntry = getMapById(mapId);
+      if (mapEntry) {
+        scoreboardState.setMapName(mapEntry.name);
+      }
+      appMode = 'playing';
+      lobbyOverlay?.setVisible(false);
+      lobbyScene?.setActive(false, player?.camera);
+      controlsOverlay?.setVisible(true);
+      settingsOverlay?.setInMatch(true);
+      syncGameplayPaused();
+    };
+
+    scoreboardOverlay = new ScoreboardOverlay({
+      state: scoreboardState,
+      container: document.body,
+      canOpenWithTab: () =>
+        appMode === 'playing' &&
+        !settingsOverlay?.isOpen() &&
+        !hudLayoutEditor?.isActive() &&
+        !landscapeGuard?.isBlocking(),
+    });
+
+    lobbyOverlay = new LobbyOverlay({
+      container: document.body,
+      initialMapId: DEFAULT_MAP_ID,
+      onPlay: (mapId) => {
+        startSelectedMap(mapId);
+      },
+      onOpenSettings: () => {
+        settingsOverlay?.setOpen(true);
+      },
+    });
 
     landscapeGuard = new LandscapeGuardOverlay({
       isTouchDevice,
@@ -205,7 +285,6 @@ function bootstrap(): void {
         host?.resize();
       },
     });
-    syncGameplayPaused();
 
     hudLayoutEditor = new HudLayoutEditor({
       store: settingsStore,
@@ -220,6 +299,9 @@ function bootstrap(): void {
       store: settingsStore,
       container: document.body,
       onOpenChange: (isOpen) => {
+        if (isOpen) {
+          scoreboardOverlay?.close();
+        }
         if (isOpen && hudLayoutEditor?.isActive()) {
           hudLayoutEditor.cancelAndClose();
         }
@@ -227,11 +309,17 @@ function bootstrap(): void {
         syncGameplayPaused();
       },
       onResume: () => {
-        if (!isTouchDevice && !hudLayoutEditor?.isActive()) {
+        if (appMode === 'playing' && !isTouchDevice && !hudLayoutEditor?.isActive()) {
           keyboardMouse.requestPointerLock();
         }
       },
+      onReturnToLobby: () => {
+        enterLobby();
+      },
       onOpenHudEditor: () => {
+        if (appMode !== 'playing') {
+          startSelectedMap(lobbyOverlay?.getSelectedMapId() ?? DEFAULT_MAP_ID);
+        }
         hudLayoutEditor?.open();
       },
       onRequestGyroPermission: () => {
@@ -250,7 +338,16 @@ function bootstrap(): void {
       settingsOverlay?.setAudioStatus(summary);
     });
 
+    // Açılışta doğrudan Lobi ekranı ve arka planda dönen 3D sahne başlar
+    enterLobby();
+
     unsubscribeLoop = host.loop.subscribe((deltaSeconds) => {
+      if (appMode === 'lobby') {
+        lobbyScene?.update(deltaSeconds);
+        inputManager?.endFrame();
+        return;
+      }
+
       controlsOverlay?.updateFps(deltaSeconds);
       if (
         settingsOverlay?.isOpen() ||
