@@ -68,6 +68,7 @@ export interface GraphicsSettings {
 
 export interface AudioSettings {
   muted: boolean;
+  lobbyMusicEnabled: boolean;
   masterVolume: number;
   sfxVolume: number;
   movementVolume: number;
@@ -263,6 +264,7 @@ export function createDefaultSettings(isTouchDevice: boolean = false): GameSetti
     },
     audio: {
       muted: false,
+      lobbyMusicEnabled: true,
       masterVolume: 0.8,
       sfxVolume: 1.0,
       movementVolume: 0.85,
@@ -369,6 +371,7 @@ export function sanitizeSettings(
     },
     audio: {
       muted: sanitizeBool(rawAudio.muted, base.audio.muted),
+      lobbyMusicEnabled: sanitizeBool(rawAudio.lobbyMusicEnabled, base.audio.lobbyMusicEnabled),
       masterVolume: clampNumber(
         rawAudio.masterVolume,
         SETTINGS_LIMITS.audio.masterVolume,

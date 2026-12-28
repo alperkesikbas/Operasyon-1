@@ -1,4 +1,5 @@
 import { AudioManager } from './audio/AudioManager';
+import { LobbyMusicPlayer } from './audio/LobbyMusicPlayer';
 import { TargetDummyManager } from './combat/TargetDummyManager';
 import { EngineHost } from './core/EngineHost';
 import { ErrorDisplay } from './core/ErrorDisplay';
@@ -60,6 +61,7 @@ function bootstrap(): void {
   let desertMap: DesertMapBuilder | null = null;
   let dummies: TargetDummyManager | null = null;
   let audio: AudioManager | null = null;
+  let lobbyMusic: LobbyMusicPlayer | null = null;
   let lobbyScene: LobbySceneController | null = null;
   let lobbyOverlay: LobbyOverlay | null = null;
   let scoreboardOverlay: ScoreboardOverlay | null = null;
@@ -107,6 +109,8 @@ function bootstrap(): void {
     inputManager = null;
     controlsOverlay?.dispose();
     controlsOverlay = null;
+    lobbyMusic?.dispose();
+    lobbyMusic = null;
     audio?.dispose();
     audio = null;
     dummies?.dispose();
@@ -132,6 +136,7 @@ function bootstrap(): void {
     desertMap = new DesertMapBuilder(host.scene, undefined, false);
     dummies = new TargetDummyManager(host.scene);
     audio = new AudioManager();
+    lobbyMusic = new LobbyMusicPlayer();
 
     controlsOverlay = new MobileControlsOverlay({
       container: document.body,
@@ -204,6 +209,12 @@ function bootstrap(): void {
       }
 
       audio?.applyAudioSettings(settings.audio);
+      lobbyMusic?.applyAudioSettings(
+        settings.audio.muted,
+        settings.audio.masterVolume,
+        settings.audio.lobbyMusicEnabled,
+      );
+      lobbyOverlay?.setMusicEnabled(settings.audio.lobbyMusicEnabled && !settings.audio.muted);
     };
 
     applyAllSettings(settingsStore.get());
@@ -235,6 +246,7 @@ function bootstrap(): void {
       settingsOverlay?.setInMatch(false);
       lobbyScene?.setActive(true);
       lobbyOverlay?.setVisible(true);
+      lobbyMusic?.setLobbyActive(true);
       syncGameplayPaused();
     };
 
@@ -247,6 +259,8 @@ function bootstrap(): void {
         scoreboardState.setMapName(mapEntry.name);
       }
       appMode = 'playing';
+      lobbyMusic?.setLobbyActive(false);
+      audio?.unlock();
       lobbyOverlay?.setVisible(false);
       lobbyScene?.setActive(false, player?.camera);
       controlsOverlay?.setVisible(true);
@@ -267,11 +281,17 @@ function bootstrap(): void {
     lobbyOverlay = new LobbyOverlay({
       container: document.body,
       initialMapId: DEFAULT_MAP_ID,
+      initialMusicEnabled:
+        settingsStore.get().audio.lobbyMusicEnabled && !settingsStore.get().audio.muted,
       onPlay: (mapId) => {
         startSelectedMap(mapId);
       },
       onOpenSettings: () => {
         settingsOverlay?.setOpen(true);
+      },
+      onToggleMusic: () => {
+        const nextEnabled = !settingsStore.get().audio.lobbyMusicEnabled;
+        settingsStore.update({ audio: { lobbyMusicEnabled: nextEnabled } });
       },
     });
 
