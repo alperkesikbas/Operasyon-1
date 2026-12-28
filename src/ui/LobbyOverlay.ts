@@ -3,13 +3,17 @@ import { DEFAULT_MAP_ID, MAP_CATALOG, MapCatalogEntry, MapId } from '../data/map
 export interface LobbyOverlayOptions {
   container?: HTMLElement;
   initialMapId?: MapId;
+  initialMusicEnabled?: boolean;
   onPlay: (mapId: MapId) => void;
   onOpenSettings: () => void;
+  onToggleMusic?: () => void;
 }
 
 const PLAY_SVG = `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
 const SETTINGS_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
 const MAP_PIN_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>`;
+const MUSIC_ON_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`;
+const MUSIC_OFF_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/><line x1="2" y1="2" x2="22" y2="22"/></svg>`;
 
 /**
  * Koyu taktik açılış Lobisi (Ana Menü).
@@ -21,9 +25,11 @@ export class LobbyOverlay {
   private readonly selectedMapLabelEl: HTMLElement;
   private readonly playBtnEl: HTMLButtonElement;
   private readonly settingsBtnEl: HTMLButtonElement;
+  private readonly musicBtnEl: HTMLButtonElement;
 
   private readonly onPlay: (mapId: MapId) => void;
   private readonly onOpenSettings: () => void;
+  private readonly onToggleMusic?: () => void;
 
   private selectedMapId: MapId;
   private visible = true;
@@ -32,6 +38,7 @@ export class LobbyOverlay {
   constructor(options: LobbyOverlayOptions) {
     this.onPlay = options.onPlay;
     this.onOpenSettings = options.onOpenSettings;
+    this.onToggleMusic = options.onToggleMusic;
     this.selectedMapId = options.initialMapId ?? DEFAULT_MAP_ID;
 
     const container = options.container ?? document.body;
@@ -43,6 +50,9 @@ export class LobbyOverlay {
     this.root.setAttribute('aria-label', 'Operasyon 1 Ana Menü');
     this.root.innerHTML = `
       <div class="lobby-backdrop-vignette" aria-hidden="true"></div>
+      <button id="lobby-btn-music" type="button" class="lobby-music-btn" aria-label="Lobi müziğini aç veya kapat" title="Lobi Müziği">
+        ${MUSIC_ON_SVG}
+      </button>
       <div class="lobby-shell">
         <div class="lobby-panel">
           <div class="lobby-brand">
@@ -84,6 +94,7 @@ export class LobbyOverlay {
     this.selectedMapLabelEl = this.requireElement('lobby-selected-map-label');
     this.playBtnEl = this.requireElement('lobby-btn-play') as HTMLButtonElement;
     this.settingsBtnEl = this.requireElement('lobby-btn-settings') as HTMLButtonElement;
+    this.musicBtnEl = this.requireElement('lobby-btn-music') as HTMLButtonElement;
 
     for (const entry of MAP_CATALOG) {
       const card = this.root.querySelector<HTMLButtonElement>(`[data-map-id="${entry.id}"]`);
@@ -109,7 +120,24 @@ export class LobbyOverlay {
       }
     });
 
+    this.musicBtnEl.addEventListener('click', () => {
+      if (!this.disposed) {
+        this.onToggleMusic?.();
+      }
+    });
+
+    this.setMusicEnabled(options.initialMusicEnabled ?? true);
     this.syncSelectionUi();
+  }
+
+  public setMusicEnabled(enabled: boolean): void {
+    this.musicBtnEl.classList.toggle('muted', !enabled);
+    this.musicBtnEl.innerHTML = enabled ? MUSIC_ON_SVG : MUSIC_OFF_SVG;
+    this.musicBtnEl.setAttribute('aria-pressed', String(enabled));
+    this.musicBtnEl.setAttribute(
+      'aria-label',
+      enabled ? 'Lobi müziği açık — kapatmak için dokun' : 'Lobi müziği kapalı — açmak için dokun',
+    );
   }
 
   public getSelectedMapId(): MapId {

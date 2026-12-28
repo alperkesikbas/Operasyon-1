@@ -247,6 +247,7 @@ export class SettingsOverlay {
           <section class="settings-section" data-section="audio">
             <div class="settings-toggles-grid">
               <label class="settings-toggle"><input id="set-audio-muted" type="checkbox" /><span>Tüm Sesleri Kapat (Sessiz)</span></label>
+              <label class="settings-toggle"><input id="set-audio-lobby-music" type="checkbox" /><span>Lobi Müziği</span></label>
             </div>
 
             <div class="settings-row">
@@ -546,6 +547,9 @@ export class SettingsOverlay {
 
     // Ses ayarları
     this.bindCheckbox('set-audio-muted', (v) => this.store.update({ audio: { muted: v } }));
+    this.bindCheckbox('set-audio-lobby-music', (v) =>
+      this.store.update({ audio: { lobbyMusicEnabled: v } }),
+    );
     this.bindRange('set-audio-master', (v) => this.store.update({ audio: { masterVolume: v } }));
     this.bindRange('set-audio-sfx', (v) => this.store.update({ audio: { sfxVolume: v } }));
     this.bindRange('set-audio-move', (v) => this.store.update({ audio: { movementVolume: v } }));
@@ -670,6 +674,7 @@ export class SettingsOverlay {
 
     // 4) Ses
     this.requireInput('set-audio-muted').checked = s.audio.muted;
+    this.requireInput('set-audio-lobby-music').checked = s.audio.lobbyMusicEnabled;
     this.backdrop.querySelectorAll<HTMLElement>('[data-audio-source]').forEach((el) => {
       el.classList.toggle('active', el.dataset.audioSource === s.audio.sourceMode);
     });
