@@ -260,6 +260,7 @@ function bootstrap(): void {
       }
       appMode = 'playing';
       lobbyMusic?.setLobbyActive(false);
+      audio?.unlock();
       lobbyOverlay?.setVisible(false);
       lobbyScene?.setActive(false, player?.camera);
       controlsOverlay?.setVisible(true);

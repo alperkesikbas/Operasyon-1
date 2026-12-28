@@ -569,6 +569,11 @@ export class LobbyMusicPlayer {
       const now = this.ctx.currentTime;
       this.masterGain.gain.cancelScheduledValues(now);
       this.masterGain.gain.setValueAtTime(0, now);
+      if (this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {
+          // Yoksay
+        });
+      }
     }
   }
 
