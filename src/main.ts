@@ -24,11 +24,11 @@ function formatErrorDetail(error: unknown): string {
 }
 
 function detectTouchDevice(): boolean {
-  return (
-    'ontouchstart' in window ||
-    navigator.maxTouchPoints > 0 ||
-    window.matchMedia('(pointer: coarse)').matches
-  );
+  const coarsePointer =
+    typeof window.matchMedia === 'function'
+      ? window.matchMedia('(pointer: coarse)').matches
+      : false;
+  return 'ontouchstart' in window || navigator.maxTouchPoints > 0 || coarsePointer;
 }
 
 function bootstrap(): void {
@@ -283,7 +283,18 @@ function bootstrap(): void {
     return;
   }
 
-  window.addEventListener('pagehide', cleanup);
+  window.addEventListener('pagehide', (event: PageTransitionEvent) => {
+    if (!event.persisted) {
+      cleanup();
+    }
+  });
+  window.addEventListener('pageshow', (event: PageTransitionEvent) => {
+    if (event.persisted && !host) {
+      window.location.reload();
+    } else {
+      host?.resize();
+    }
+  });
   window.addEventListener('beforeunload', cleanup);
 }
 

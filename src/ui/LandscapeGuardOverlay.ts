@@ -16,9 +16,36 @@ type LockableScreenOrientation = ScreenOrientation & {
 const ROTATE_PHONE_SVG = `<svg viewBox="0 0 64 64" width="68" height="68" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="rotate-phone-body" x="20" y="10" width="24" height="42" rx="4.5"/><circle cx="32" cy="46" r="1.8" fill="currentColor" stroke="none"/><path d="M49 20a18 18 0 0 1 2 21"/><path d="M54 36l-3 5-5-2"/><path d="M15 44a18 18 0 0 1-2-21"/><path d="M10 28l3-5 5 2"/></svg>`;
 const FULLSCREEN_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`;
 
+type StandaloneNavigator = Navigator & {
+  standalone?: boolean;
+};
+
+/**
+ * Uygulamanın ana ekrandan (PWA standalone/fullscreen) açılıp açılmadığını güvenli biçimde denetler.
+ */
+export function isStandaloneDisplayMode(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  try {
+    if ((window.navigator as StandaloneNavigator).standalone === true) {
+      return true;
+    }
+    if (typeof window.matchMedia === 'function') {
+      return (
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.matchMedia('(display-mode: fullscreen)').matches
+      );
+    }
+  } catch {
+    // Desteklenmeyen ortamlarda tarayıcı modu varsayılır
+  }
+  return false;
+}
+
 /**
  * Destekleyen mobil tarayıcılarda kullanıcı etkileşimi içinde tam ekran + yatay yön kilidi ister.
- * iOS Safari gibi API'yi desteklemeyen veya izin vermeyen ortamlarda hata fırlatmadan sessizce geçer.
+ * iOS Safari veya kısıtlı PWA ortamlarında hata fırlatmadan sessizce geçer.
  */
 export async function requestLandscapeFullscreen(): Promise<void> {
   if (typeof document === 'undefined' || typeof window === 'undefined') {
@@ -29,9 +56,9 @@ export async function requestLandscapeFullscreen(): Promise<void> {
     const docEl = document.documentElement as FullscreenDocElement;
     if (!document.fullscreenElement) {
       if (typeof docEl.requestFullscreen === 'function') {
-        await docEl.requestFullscreen();
+        await Promise.resolve(docEl.requestFullscreen());
       } else if (typeof docEl.webkitRequestFullscreen === 'function') {
-        await docEl.webkitRequestFullscreen();
+        await Promise.resolve(docEl.webkitRequestFullscreen());
       }
     }
   } catch {
@@ -41,7 +68,7 @@ export async function requestLandscapeFullscreen(): Promise<void> {
   try {
     const orientation = window.screen?.orientation as LockableScreenOrientation | undefined;
     if (orientation && typeof orientation.lock === 'function') {
-      await orientation.lock('landscape');
+      await Promise.resolve(orientation.lock('landscape'));
     }
   } catch {
     // iOS Safari veya masaüstü tarayıcılarda orientation.lock desteklenmeyebilir
@@ -108,14 +135,15 @@ export class LandscapeGuardOverlay {
       }
       this.firstInteractionHandled = true;
       window.removeEventListener('pointerdown', this.onFirstInteractionBound);
-      if (!this.blocking) {
+      // Ana ekrandan standalone PWA olarak açıldıysa ilk dokunuşta tekrar fullscreen zorlama
+      if (!this.blocking && !isStandaloneDisplayMode()) {
         void requestLandscapeFullscreen();
       }
     };
 
     window.addEventListener('resize', this.onViewportChangeBound);
     window.addEventListener('orientationchange', this.onViewportChangeBound);
-    if (this.isTouchDevice) {
+    if (this.isTouchDevice && !isStandaloneDisplayMode()) {
       window.addEventListener('pointerdown', this.onFirstInteractionBound, { passive: true });
     }
 
