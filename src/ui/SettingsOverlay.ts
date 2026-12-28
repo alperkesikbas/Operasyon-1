@@ -20,6 +20,7 @@ export interface SettingsOverlayOptions {
   container?: HTMLElement;
   onOpenChange?: (open: boolean) => void;
   onResume?: () => void;
+  onReturnToLobby?: () => void;
   onOpenHudEditor?: () => void;
   onRequestGyroPermission?: () => Promise<GyroStatus> | GyroStatus;
   onTestAudio?: (weapon?: 'ak47' | 'awp') => void;
@@ -29,9 +30,10 @@ type SettingsTabId = 'crosshair' | 'controls' | 'graphics' | 'audio';
 
 const CLOSE_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
 const RESET_SVG = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>`;
+const LOBBY_EXIT_SVG = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`;
 const HUD_LAYOUT_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><circle cx="17.5" cy="17.5" r="3.5"/></svg>`;
 const TEST_AUDIO_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
-const GEAR_SMALL_SVG = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
+const GEAR_SMALL_SVG = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
 
 /**
  * CS2 tarzı karanlık yarı saydam, mobilde taşmadan kaydırılabilen Ayarlar paneli.
@@ -41,6 +43,7 @@ export class SettingsOverlay {
   private readonly store: SettingsStore;
   private readonly onOpenChange?: (open: boolean) => void;
   private readonly onResume?: () => void;
+  private readonly onReturnToLobby?: () => void;
   private readonly onOpenHudEditor?: () => void;
   private readonly onRequestGyroPermission?: () => Promise<GyroStatus> | GyroStatus;
   private readonly onTestAudio?: (weapon?: 'ak47' | 'awp') => void;
@@ -49,6 +52,7 @@ export class SettingsOverlay {
   private readonly gyroStatusBadgeEl: HTMLElement;
   private readonly gyroDiagHintEl: HTMLElement;
   private readonly audioStatusBadgeEl: HTMLElement;
+  private readonly lobbyBtnEl: HTMLButtonElement;
   private readonly unsubscribeStore: () => void;
   private readonly onKeyDownBound: (event: KeyboardEvent) => void;
 
@@ -60,6 +64,7 @@ export class SettingsOverlay {
     this.store = options.store;
     this.onOpenChange = options.onOpenChange;
     this.onResume = options.onResume;
+    this.onReturnToLobby = options.onReturnToLobby;
     this.onOpenHudEditor = options.onOpenHudEditor;
     this.onRequestGyroPermission = options.onRequestGyroPermission;
     this.onTestAudio = options.onTestAudio;
@@ -289,7 +294,10 @@ export class SettingsOverlay {
         </div>
 
         <div class="settings-footer">
-          <button id="settings-btn-reset" type="button" class="settings-btn-secondary">${RESET_SVG}<span>Varsayılana Sıfırla</span></button>
+          <div class="settings-footer-left">
+            <button id="settings-btn-reset" type="button" class="settings-btn-secondary">${RESET_SVG}<span>Varsayılana Sıfırla</span></button>
+            <button id="settings-btn-lobby" type="button" class="settings-btn-danger hidden">${LOBBY_EXIT_SVG}<span>Lobiye Dön</span></button>
+          </div>
           <button id="settings-btn-resume" type="button" class="settings-btn-primary">Devam Et</button>
         </div>
       </div>
@@ -300,6 +308,7 @@ export class SettingsOverlay {
     this.gyroStatusBadgeEl = this.requireElement('gyro-status-badge');
     this.gyroDiagHintEl = this.requireElement('gyro-diag-hint');
     this.audioStatusBadgeEl = this.requireElement('audio-status-badge');
+    this.lobbyBtnEl = this.requireElement('settings-btn-lobby') as HTMLButtonElement;
 
     this.bindEvents();
     this.syncFromSettings(this.store.get());
@@ -318,6 +327,10 @@ export class SettingsOverlay {
       }
     };
     window.addEventListener('keydown', this.onKeyDownBound);
+  }
+
+  public setInMatch(inMatch: boolean): void {
+    this.lobbyBtnEl.classList.toggle('hidden', !inMatch);
   }
 
   public isOpen(): boolean {
@@ -426,6 +439,11 @@ export class SettingsOverlay {
 
     this.requireElement('settings-btn-reset').addEventListener('click', () => {
       this.store.reset();
+    });
+
+    this.lobbyBtnEl.addEventListener('click', () => {
+      this.setOpen(false);
+      this.onReturnToLobby?.();
     });
 
     this.requireElement('settings-btn-hud-layout').addEventListener('click', () => {
