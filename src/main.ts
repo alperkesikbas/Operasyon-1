@@ -1,15 +1,19 @@
 import { AudioManager } from './audio/AudioManager';
+import { computePlayerDamage } from './bots/BotAI';
+import { BotManager } from './bots/BotManager';
 import { TargetDummyManager } from './combat/TargetDummyManager';
 import { EngineHost } from './core/EngineHost';
 import { ErrorDisplay } from './core/ErrorDisplay';
 import { EventBus } from './core/EventBus';
+import { MatchSetupConfig } from './data/botConfig.data';
 import { DEFAULT_MAP_ID, MapId, getMapById, isMapPlayable } from './data/maps.data';
+import { DEFAULT_PLAYER_CONFIG } from './data/player.data';
 import { GyroController } from './input/GyroController';
 import { InputManager } from './input/InputManager';
 import { KeyboardMouseProvider } from './input/KeyboardMouseProvider';
 import { TouchInputProvider } from './input/TouchInputProvider';
 import { LobbySceneController } from './lobby/LobbySceneController';
-import { ScoreboardState } from './match/ScoreboardState';
+import { LOCAL_PLAYER_ID, ScoreboardState } from './match/ScoreboardState';
 import { PlayerController } from './player/PlayerController';
 import { GameSettings, SettingsStore } from './settings/settingsStore';
 import { HudLayoutEditor } from './ui/HudLayoutEditor';
@@ -59,6 +63,7 @@ function bootstrap(): void {
   let host: EngineHost | null = null;
   let desertMap: DesertMapBuilder | null = null;
   let dummies: TargetDummyManager | null = null;
+  let botManager: BotManager | null = null;
   let audio: AudioManager | null = null;
   let lobbyScene: LobbySceneController | null = null;
   let lobbyOverlay: LobbyOverlay | null = null;
@@ -107,6 +112,8 @@ function bootstrap(): void {
     inputManager = null;
     controlsOverlay?.dispose();
     controlsOverlay = null;
+    botManager?.dispose();
+    botManager = null;
     audio?.dispose();
     audio = null;
     dummies?.dispose();
@@ -209,9 +216,15 @@ function bootstrap(): void {
     applyAllSettings(settingsStore.get());
     unsubscribeSettings = settingsStore.subscribe(applyAllSettings);
 
+    let playerHp = 100;
+    let playerArmor = 100;
+    let playerRespawnTimer = 0;
+    let activeBotIds: string[] = [];
+
     const syncGameplayPaused = (): void => {
       const paused = Boolean(
         appMode !== 'playing' ||
+          playerRespawnTimer > 0 ||
           settingsOverlay?.isOpen() ||
           hudLayoutEditor?.isActive() ||
           landscapeGuard?.isBlocking(),
@@ -221,9 +234,63 @@ function bootstrap(): void {
       gyroController?.setPaused(paused);
     };
 
+    const respawnPlayer = (): void => {
+      playerHp = 100;
+      playerArmor = 100;
+      playerRespawnTimer = 0;
+      const spawn = DEFAULT_PLAYER_CONFIG.spawnPosition;
+      const target = DEFAULT_PLAYER_CONFIG.spawnTarget;
+      player?.camera.position.set(spawn.x, spawn.y, spawn.z);
+      player?.camera.setTarget(player.camera.position.clone().set(target.x, target.y, target.z));
+      controlsOverlay?.updatePlayerVitals(playerHp, playerArmor);
+      controlsOverlay?.setDeathBanner(false);
+      syncGameplayPaused();
+    };
+
+    botManager = new BotManager({
+      scene: host.scene,
+      audio,
+      onBotEliminated: (botId, _botName, isHeadshot) => {
+        scoreboardState.recordKill(LOCAL_PLAYER_ID, botId, isHeadshot ? 150 : 100);
+      },
+      onPlayerDamaged: (botId, botName, damage) => {
+        if (appMode !== 'playing' || playerHp <= 0 || playerRespawnTimer > 0) {
+          return;
+        }
+        const dmgResult = computePlayerDamage(damage, playerHp, playerArmor);
+        playerHp = dmgResult.nextHp;
+        playerArmor = dmgResult.nextArmor;
+        controlsOverlay?.updatePlayerVitals(playerHp, playerArmor);
+        controlsOverlay?.triggerDamageFlash();
+        audio?.playHit(false);
+
+        if (dmgResult.eliminated) {
+          scoreboardState.recordKill(botId, LOCAL_PLAYER_ID, 100);
+          playerRespawnTimer = 2.2;
+          controlsOverlay?.setDeathBanner(true, botName);
+          syncGameplayPaused();
+        }
+      },
+    });
+
+    dummies.setExternalTargetHandler((targetId, hitZone, damage) =>
+      botManager ? botManager.applyDamage(targetId, hitZone, damage) : null,
+    );
+
+    const clearScoreboardBots = (): void => {
+      for (const id of activeBotIds) {
+        scoreboardState.removeParticipant(id);
+      }
+      activeBotIds = [];
+    };
+
     const enterLobby = (): void => {
       appMode = 'lobby';
+      playerRespawnTimer = 0;
+      botManager?.stopMatch();
+      dummies?.setVisible(true);
       scoreboardOverlay?.close();
+      controlsOverlay?.setDeathBanner(false);
       if (typeof document !== 'undefined' && document.pointerLockElement) {
         try {
           document.exitPointerLock?.();
@@ -238,7 +305,7 @@ function bootstrap(): void {
       syncGameplayPaused();
     };
 
-    const startSelectedMap = (mapId: MapId): void => {
+    const startSelectedMap = (mapId: MapId, matchSetup: MatchSetupConfig): void => {
       if (!isMapPlayable(mapId)) {
         return;
       }
@@ -246,6 +313,33 @@ function bootstrap(): void {
       if (mapEntry) {
         scoreboardState.setMapName(mapEntry.name);
       }
+      clearScoreboardBots();
+      scoreboardState.resetMatch();
+      respawnPlayer();
+
+      if (matchSetup.mode === 'bots' && botManager) {
+        dummies?.setVisible(false);
+        const spawn = DEFAULT_PLAYER_CONFIG.spawnPosition;
+        const roster = botManager.startMatch(
+          matchSetup.botCount,
+          matchSetup.difficulty,
+          spawn.x,
+          spawn.z,
+        );
+        activeBotIds = roster.map((b) => b.id);
+        for (const bot of roster) {
+          scoreboardState.addParticipant({
+            id: bot.id,
+            name: bot.name,
+            team: 'bravo',
+            isBot: true,
+          });
+        }
+      } else {
+        botManager?.stopMatch();
+        dummies?.setVisible(true);
+      }
+
       appMode = 'playing';
       lobbyOverlay?.setVisible(false);
       lobbyScene?.setActive(false, player?.camera);
@@ -267,8 +361,8 @@ function bootstrap(): void {
     lobbyOverlay = new LobbyOverlay({
       container: document.body,
       initialMapId: DEFAULT_MAP_ID,
-      onPlay: (mapId) => {
-        startSelectedMap(mapId);
+      onPlay: (mapId, matchSetup) => {
+        startSelectedMap(mapId, matchSetup);
       },
       onOpenSettings: () => {
         settingsOverlay?.setOpen(true);
@@ -317,8 +411,8 @@ function bootstrap(): void {
         enterLobby();
       },
       onOpenHudEditor: () => {
-        if (appMode !== 'playing') {
-          startSelectedMap(lobbyOverlay?.getSelectedMapId() ?? DEFAULT_MAP_ID);
+        if (appMode !== 'playing' && lobbyOverlay) {
+          startSelectedMap(lobbyOverlay.getSelectedMapId(), lobbyOverlay.getMatchSetup());
         }
         hudLayoutEditor?.open();
       },
@@ -357,6 +451,17 @@ function bootstrap(): void {
         inputManager?.endFrame();
         return;
       }
+
+      if (playerRespawnTimer > 0) {
+        playerRespawnTimer -= deltaSeconds;
+        controlsOverlay?.update(deltaSeconds);
+        if (playerRespawnTimer <= 0) {
+          respawnPlayer();
+        }
+        inputManager?.endFrame();
+        return;
+      }
+
       player?.update(deltaSeconds);
       if (gyroController && shooting) {
         const isScoped = shooting.weaponSystem.getScopeLevel() > 0;
@@ -366,6 +471,9 @@ function bootstrap(): void {
         }
       }
       shooting?.update(deltaSeconds);
+      if (botManager?.isActive() && player) {
+        botManager.update(deltaSeconds, player.camera.position, playerHp > 0);
+      }
       inputManager?.endFrame();
     });
 

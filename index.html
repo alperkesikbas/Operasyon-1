@@ -2037,6 +2037,157 @@
         font-size: 9px;
         font-weight: 800;
       }
+
+      /* Lobi Oyun Modu ve Bot Ayarları */
+      .lobby-mode-section {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .lobby-mode-toggle {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+      }
+
+      .lobby-mode-btn {
+        padding: 8px 10px;
+        border-radius: 7px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.05);
+        color: rgba(235, 240, 246, 0.8);
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.4px;
+        cursor: pointer;
+        transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+      }
+
+      .lobby-mode-btn.selected {
+        background: rgba(240, 184, 64, 0.22);
+        border-color: rgba(240, 184, 64, 0.85);
+        color: #fff3d1;
+      }
+
+      .lobby-bot-options {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: rgba(8, 12, 18, 0.56);
+        border: 1px solid rgba(255, 255, 255, 0.09);
+      }
+
+      .lobby-bot-options.hidden {
+        display: none;
+      }
+
+      .lobby-bot-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .lobby-bot-label {
+        font-size: 11px;
+        font-weight: 700;
+        color: rgba(218, 226, 236, 0.8);
+      }
+
+      .lobby-pill-group {
+        display: flex;
+        gap: 4px;
+      }
+
+      .lobby-pill-btn {
+        min-width: 28px;
+        padding: 4px 8px;
+        border-radius: 5px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.05);
+        color: rgba(232, 238, 245, 0.82);
+        font-size: 11px;
+        font-weight: 800;
+        cursor: pointer;
+      }
+
+      .lobby-pill-btn.selected {
+        background: rgba(240, 184, 64, 0.28);
+        border-color: rgba(240, 184, 64, 0.9);
+        color: #fff4d6;
+      }
+
+      @media (max-height: 440px) {
+        .lobby-mode-btn {
+          padding: 6px 8px;
+          font-size: 11px;
+        }
+        .lobby-bot-options {
+          padding: 6px 8px;
+          gap: 4px;
+        }
+        .lobby-pill-btn {
+          padding: 3px 6px;
+          font-size: 10px;
+        }
+      }
+
+      /* Oyuncu Hasar Kenarı ve Ölüm Bildirimi */
+      #damage-vignette {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 18;
+        opacity: 0;
+        box-shadow: inset 0 0 72px 18px rgba(220, 38, 38, 0.62);
+        transition: opacity 160ms ease-out;
+      }
+
+      #damage-vignette.visible {
+        opacity: 1;
+      }
+
+      #hud-hp-val.low-hp {
+        color: #ff6b6b;
+      }
+
+      #death-banner {
+        position: fixed;
+        left: 50%;
+        top: 38%;
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+        z-index: 26;
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        padding: 14px 26px;
+        border-radius: 10px;
+        background: rgba(20, 10, 12, 0.88);
+        border: 1px solid rgba(239, 68, 68, 0.65);
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      }
+
+      #death-banner.visible {
+        display: flex;
+      }
+
+      .death-banner-title {
+        font-size: 22px;
+        font-weight: 900;
+        letter-spacing: 2px;
+        color: #f87171;
+      }
+
+      .death-banner-sub {
+        font-size: 12px;
+        font-weight: 600;
+        color: rgba(240, 244, 248, 0.88);
+      }
     </style>
   </head>
   <body>

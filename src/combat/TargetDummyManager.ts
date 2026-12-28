@@ -48,6 +48,10 @@ export class TargetDummyManager {
   private readonly sharedBodyTexture: DynamicTexture;
   private readonly sharedHeadTexture: DynamicTexture;
   private readonly sharedWoodTexture: DynamicTexture;
+  private externalTargetHandler:
+    | ((targetId: string, hitZone: HitZone, damage: number) => TargetHitOutcome | null)
+    | null = null;
+  private visible = true;
   private disposed = false;
 
   constructor(scene: Scene) {
@@ -74,9 +78,28 @@ export class TargetDummyManager {
     this.createDummy(scene, 'dummy-far', 0.25, 0, 17.2);
   }
 
+  public setExternalTargetHandler(
+    handler:
+      | ((targetId: string, hitZone: HitZone, damage: number) => TargetHitOutcome | null)
+      | null,
+  ): void {
+    this.externalTargetHandler = handler;
+  }
+
+  public setVisible(visible: boolean): void {
+    this.visible = visible;
+    for (const dummy of this.dummies.values()) {
+      const shouldEnable = visible && dummy.hp > 0;
+      this.setDummyActive(dummy, shouldEnable);
+    }
+  }
+
   public applyDamage(dummyId: string, hitZone: HitZone, damage: number): TargetHitOutcome | null {
     const dummy = this.dummies.get(dummyId);
-    if (!dummy || dummy.hp <= 0) {
+    if (!dummy) {
+      return this.externalTargetHandler ? this.externalTargetHandler(dummyId, hitZone, damage) : null;
+    }
+    if (!this.visible || dummy.hp <= 0) {
       return null;
     }
 
@@ -102,7 +125,7 @@ export class TargetDummyManager {
   }
 
   public update(deltaSeconds: number): void {
-    if (this.disposed) {
+    if (this.disposed || !this.visible) {
       return;
     }
 

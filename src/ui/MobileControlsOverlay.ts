@@ -65,6 +65,11 @@ export class MobileControlsOverlay {
   private readonly scopeOverlayEl: HTMLDivElement;
   private readonly scopeZoomLabelEl: HTMLElement;
   private readonly hitFeedbackEl: HTMLDivElement;
+  private readonly damageVignetteEl: HTMLDivElement;
+  private readonly deathBannerEl: HTMLDivElement;
+  private readonly deathBannerSubEl: HTMLElement;
+  private readonly armorValEl: HTMLElement;
+  private readonly hpValEl: HTMLElement;
   private readonly weaponNameEl: HTMLElement;
   private readonly ammoMagEl: HTMLElement;
   private readonly ammoSlashEl: HTMLElement;
@@ -91,6 +96,7 @@ export class MobileControlsOverlay {
   private lastWeaponHasScope = false;
   private lastWeaponIsMelee = false;
   private hitFeedbackTimer = 0;
+  private damageFlashTimer = 0;
   private roundTimerSeconds = 115; // 1:55 başlangıç sayacı
   private baseCrosshairGapPx: number = RECOIL_CONFIG.crosshair.baseGapPx;
   private dynamicCrosshair = true;
@@ -172,10 +178,16 @@ export class MobileControlsOverlay {
         </div>
       </div>
 
+      <div id="damage-vignette" aria-hidden="true"></div>
+      <div id="death-banner" aria-live="assertive" aria-hidden="true">
+        <div class="death-banner-title">ÖLDÜN</div>
+        <div id="death-banner-sub" class="death-banner-sub">Yeniden doğuluyor...</div>
+      </div>
+
       <div id="bottom-hud-bar" aria-label="Can, zırh ve mermi durumu">
         <div class="hud-vitals">
-          <span class="hud-armor">🛡 100</span>
-          <span class="hud-hp">✚ 100</span>
+          <span class="hud-armor">🛡 <span id="hud-armor-val">100</span></span>
+          <span class="hud-hp">✚ <span id="hud-hp-val">100</span></span>
         </div>
         <div class="hud-weapon-pill">
           <span id="weapon-name">[1] AK-47M</span>
@@ -240,6 +252,11 @@ export class MobileControlsOverlay {
     this.scopeOverlayEl = this.requireElement('scope-overlay') as HTMLDivElement;
     this.scopeZoomLabelEl = this.requireElement('scope-zoom-label');
     this.hitFeedbackEl = this.requireElement('hit-feedback') as HTMLDivElement;
+    this.damageVignetteEl = this.requireElement('damage-vignette') as HTMLDivElement;
+    this.deathBannerEl = this.requireElement('death-banner') as HTMLDivElement;
+    this.deathBannerSubEl = this.requireElement('death-banner-sub');
+    this.armorValEl = this.requireElement('hud-armor-val');
+    this.hpValEl = this.requireElement('hud-hp-val');
     this.weaponNameEl = this.requireElement('weapon-name');
     this.ammoMagEl = this.requireElement('weapon-ammo-mag');
     this.ammoSlashEl = this.requireElement('ammo-slash');
@@ -496,6 +513,29 @@ export class MobileControlsOverlay {
     this.hitFeedbackTimer = 0.22;
   }
 
+  public updatePlayerVitals(hp: number, armor: number): void {
+    const safeHp = Math.max(0, Math.round(hp));
+    const safeArmor = Math.max(0, Math.round(armor));
+    this.hpValEl.textContent = String(safeHp);
+    this.armorValEl.textContent = String(safeArmor);
+    this.hpValEl.classList.toggle('low-hp', safeHp <= 30);
+  }
+
+  public triggerDamageFlash(): void {
+    this.damageFlashTimer = 0.28;
+    this.damageVignetteEl.classList.add('visible');
+  }
+
+  public setDeathBanner(visible: boolean, killerName?: string): void {
+    this.deathBannerEl.classList.toggle('visible', visible);
+    this.deathBannerEl.setAttribute('aria-hidden', String(!visible));
+    if (visible) {
+      this.deathBannerSubEl.textContent = killerName
+        ? `${killerName} tarafından vuruldun · Yeniden doğuluyor...`
+        : 'Yeniden doğuluyor...';
+    }
+  }
+
   public update(deltaSeconds: number): void {
     const ch = RECOIL_CONFIG.crosshair;
     const gapDiff = this.targetCrosshairGapPx - this.currentCrosshairGapPx;
@@ -508,6 +548,13 @@ export class MobileControlsOverlay {
       this.hitFeedbackTimer -= deltaSeconds;
       if (this.hitFeedbackTimer <= 0) {
         this.hitFeedbackEl.classList.remove('visible');
+      }
+    }
+
+    if (this.damageFlashTimer > 0) {
+      this.damageFlashTimer -= deltaSeconds;
+      if (this.damageFlashTimer <= 0) {
+        this.damageVignetteEl.classList.remove('visible');
       }
     }
   }
