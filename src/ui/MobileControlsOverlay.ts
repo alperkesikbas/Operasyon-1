@@ -65,6 +65,14 @@ export class MobileControlsOverlay {
   private readonly scopeOverlayEl: HTMLDivElement;
   private readonly scopeZoomLabelEl: HTMLElement;
   private readonly hitFeedbackEl: HTMLDivElement;
+  private readonly damageVignetteEl: HTMLDivElement;
+  private readonly roundBannerEl: HTMLDivElement;
+  private readonly roundBannerTitleEl: HTMLElement;
+  private readonly roundBannerSubEl: HTMLElement;
+  private readonly spectatorTagEl: HTMLDivElement;
+  private readonly mr12ScoreEl: HTMLElement;
+  private readonly armorValEl: HTMLElement;
+  private readonly hpValEl: HTMLElement;
   private readonly weaponNameEl: HTMLElement;
   private readonly ammoMagEl: HTMLElement;
   private readonly ammoSlashEl: HTMLElement;
@@ -88,9 +96,11 @@ export class MobileControlsOverlay {
 
   private hudLayoutSettings: TouchHudLayoutSettings = createDefaultTouchHudLayout();
   private hudEditMode = false;
+  private mr12HudActive = false;
   private lastWeaponHasScope = false;
   private lastWeaponIsMelee = false;
   private hitFeedbackTimer = 0;
+  private damageFlashTimer = 0;
   private roundTimerSeconds = 115; // 1:55 başlangıç sayacı
   private baseCrosshairGapPx: number = RECOIL_CONFIG.crosshair.baseGapPx;
   private dynamicCrosshair = true;
@@ -124,6 +134,7 @@ export class MobileControlsOverlay {
 
       <div id="top-hud-bar" aria-label="Bölge ve süre bilgisi">
         <span id="hud-zone-name">MID</span>
+        <span id="hud-mr12-score" class="hud-mr12-score hidden">T 0 : 0 CT</span>
         <span class="top-sep">|</span>
         <span id="hud-timer">1:55</span>
       </div>
@@ -158,6 +169,13 @@ export class MobileControlsOverlay {
         <span class="hs-tick hs-br"></span>
       </div>
 
+      <div id="damage-vignette" aria-hidden="true"></div>
+      <div id="round-banner" aria-live="polite" aria-hidden="true">
+        <div id="round-banner-title" class="round-banner-title">ROUND 1</div>
+        <div id="round-banner-sub" class="round-banner-sub">Hazırlan</div>
+      </div>
+      <div id="spectator-tag" aria-live="polite" aria-hidden="true">İZLENİYOR</div>
+
       <div id="desktop-hint">Tıkla: Bakış Kilidi · Sol Tık: Ateş · Sağ Tık: Dürbün · R: Şarjör · F: İncele · Tab: Skor · P: Ayarlar · 1-4 / Q: Silah · WASD · Shift: Sessiz Yürü · Ctrl: Çömel · Space: Zıpla</div>
 
       <div id="touch-look-zone" aria-label="Kamera sürükleme alanı"></div>
@@ -174,8 +192,8 @@ export class MobileControlsOverlay {
 
       <div id="bottom-hud-bar" aria-label="Can, zırh ve mermi durumu">
         <div class="hud-vitals">
-          <span class="hud-armor">🛡 100</span>
-          <span class="hud-hp">✚ 100</span>
+          <span class="hud-armor">🛡 <span id="hud-armor-val">100</span></span>
+          <span class="hud-hp">✚ <span id="hud-hp-val">100</span></span>
         </div>
         <div class="hud-weapon-pill">
           <span id="weapon-name">[1] AK-47M</span>
@@ -240,6 +258,14 @@ export class MobileControlsOverlay {
     this.scopeOverlayEl = this.requireElement('scope-overlay') as HTMLDivElement;
     this.scopeZoomLabelEl = this.requireElement('scope-zoom-label');
     this.hitFeedbackEl = this.requireElement('hit-feedback') as HTMLDivElement;
+    this.damageVignetteEl = this.requireElement('damage-vignette') as HTMLDivElement;
+    this.roundBannerEl = this.requireElement('round-banner') as HTMLDivElement;
+    this.roundBannerTitleEl = this.requireElement('round-banner-title');
+    this.roundBannerSubEl = this.requireElement('round-banner-sub');
+    this.spectatorTagEl = this.requireElement('spectator-tag') as HTMLDivElement;
+    this.mr12ScoreEl = this.requireElement('hud-mr12-score');
+    this.armorValEl = this.requireElement('hud-armor-val');
+    this.hpValEl = this.requireElement('hud-hp-val');
     this.weaponNameEl = this.requireElement('weapon-name');
     this.ammoMagEl = this.requireElement('weapon-ammo-mag');
     this.ammoSlashEl = this.requireElement('ammo-slash');
@@ -476,13 +502,68 @@ export class MobileControlsOverlay {
     deltaSeconds: number,
   ): void {
     this.radar.render(playerX, playerZ, yawRadians);
-    this.zoneLabelEl.textContent = resolveZoneLabel(playerX, playerZ);
-
-    this.roundTimerSeconds -= deltaSeconds;
-    if (this.roundTimerSeconds <= 0) {
-      this.roundTimerSeconds = 115;
+    if (!this.mr12HudActive) {
+      this.zoneLabelEl.textContent = resolveZoneLabel(playerX, playerZ);
+      this.roundTimerSeconds -= deltaSeconds;
+      if (this.roundTimerSeconds <= 0) {
+        this.roundTimerSeconds = 115;
+      }
+      this.timerEl.textContent = formatClock(this.roundTimerSeconds);
     }
-    this.timerEl.textContent = formatClock(this.roundTimerSeconds);
+  }
+
+  public setMr12HudActive(active: boolean): void {
+    this.mr12HudActive = active;
+    this.zoneLabelEl.classList.toggle('hidden', active);
+    this.mr12ScoreEl.classList.toggle('hidden', !active);
+    if (!active) {
+      this.hideRoundBanner();
+      this.setSpectatorLabel(null);
+    }
+  }
+
+  public updateMr12TopHud(scoreT: number, scoreCT: number, timerSeconds: number): void {
+    if (!this.mr12HudActive) {
+      return;
+    }
+    this.mr12ScoreEl.innerHTML = `<span class="mr12-t">T ${scoreT}</span> <span class="mr12-colon">:</span> <span class="mr12-ct">${scoreCT} CT</span>`;
+    this.timerEl.textContent = formatClock(Math.ceil(timerSeconds));
+  }
+
+  public updatePlayerVitals(hp: number, armor: number): void {
+    const safeHp = Math.max(0, Math.round(hp));
+    const safeArmor = Math.max(0, Math.round(armor));
+    this.hpValEl.textContent = String(safeHp);
+    this.armorValEl.textContent = String(safeArmor);
+    this.hpValEl.classList.toggle('low-hp', safeHp <= 30);
+  }
+
+  public triggerDamageFlash(): void {
+    this.damageFlashTimer = 0.28;
+    this.damageVignetteEl.classList.add('visible');
+  }
+
+  public showRoundBanner(title: string, subtitle: string, tone: 'neutral' | 't' | 'ct' | 'halftime' = 'neutral'): void {
+    this.roundBannerTitleEl.textContent = title;
+    this.roundBannerSubEl.textContent = subtitle;
+    this.roundBannerEl.className = `visible tone-${tone}`;
+    this.roundBannerEl.setAttribute('aria-hidden', 'false');
+  }
+
+  public hideRoundBanner(): void {
+    this.roundBannerEl.className = '';
+    this.roundBannerEl.setAttribute('aria-hidden', 'true');
+  }
+
+  public setSpectatorLabel(botName: string | null): void {
+    if (!botName) {
+      this.spectatorTagEl.classList.remove('visible');
+      this.spectatorTagEl.setAttribute('aria-hidden', 'true');
+      return;
+    }
+    this.spectatorTagEl.textContent = `İZLENİYOR · ${botName}`;
+    this.spectatorTagEl.classList.add('visible');
+    this.spectatorTagEl.setAttribute('aria-hidden', 'false');
   }
 
   public showHitFeedback(_damage: number, isHeadshot: boolean, _eliminated: boolean): void {
@@ -508,6 +589,13 @@ export class MobileControlsOverlay {
       this.hitFeedbackTimer -= deltaSeconds;
       if (this.hitFeedbackTimer <= 0) {
         this.hitFeedbackEl.classList.remove('visible');
+      }
+    }
+
+    if (this.damageFlashTimer > 0) {
+      this.damageFlashTimer -= deltaSeconds;
+      if (this.damageFlashTimer <= 0) {
+        this.damageVignetteEl.classList.remove('visible');
       }
     }
   }

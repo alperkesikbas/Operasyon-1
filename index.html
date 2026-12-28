@@ -2072,6 +2072,389 @@
         color: rgba(210, 218, 230, 0.48);
         border-color: rgba(255, 255, 255, 0.1);
       }
+
+      /* Lobi Oyun Modu ve MR12 Ayarları */
+      .lobby-mode-section {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .lobby-mode-toggle {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+      }
+
+      .lobby-mode-btn {
+        padding: 7px 10px;
+        border-radius: 7px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.05);
+        color: rgba(235, 240, 246, 0.8);
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.3px;
+        cursor: pointer;
+        transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+      }
+
+      .lobby-mode-btn.selected {
+        background: rgba(240, 184, 64, 0.22);
+        border-color: rgba(240, 184, 64, 0.85);
+        color: #fff3d1;
+      }
+
+      .lobby-bot-options {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        padding: 7px 9px;
+        border-radius: 8px;
+        background: rgba(8, 12, 18, 0.56);
+        border: 1px solid rgba(255, 255, 255, 0.09);
+      }
+
+      .lobby-bot-options.hidden {
+        display: none;
+      }
+
+      .lobby-bot-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .lobby-bot-label {
+        font-size: 11px;
+        font-weight: 700;
+        color: rgba(218, 226, 236, 0.8);
+      }
+
+      .lobby-pill-group {
+        display: flex;
+        gap: 4px;
+      }
+
+      .lobby-pill-btn {
+        min-width: 34px;
+        padding: 3px 8px;
+        border-radius: 5px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.05);
+        color: rgba(232, 238, 245, 0.82);
+        font-size: 11px;
+        font-weight: 800;
+        cursor: pointer;
+      }
+
+      .lobby-pill-btn.selected {
+        background: rgba(240, 184, 64, 0.28);
+        border-color: rgba(240, 184, 64, 0.9);
+        color: #fff4d6;
+      }
+
+      .lobby-pill-btn.side-ct.selected {
+        background: rgba(64, 130, 214, 0.34);
+        border-color: rgba(116, 179, 255, 0.92);
+        color: #dbeafe;
+      }
+
+      .lobby-pill-btn.side-t.selected {
+        background: rgba(232, 93, 36, 0.34);
+        border-color: rgba(249, 148, 86, 0.92);
+        color: #ffedd5;
+      }
+
+      @media (max-height: 440px) {
+        .lobby-mode-btn {
+          padding: 5px 8px;
+          font-size: 11px;
+        }
+        .lobby-bot-options {
+          padding: 5px 8px;
+          gap: 4px;
+        }
+        .lobby-pill-btn {
+          padding: 2px 6px;
+          font-size: 10px;
+        }
+      }
+
+      /* MR12 Üst Orta Skor ve Round Bildirimleri */
+      #hud-zone-name.hidden,
+      .hud-mr12-score.hidden {
+        display: none;
+      }
+
+      .hud-mr12-score {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-weight: 900;
+        letter-spacing: 0.4px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .hud-mr12-score .mr12-t {
+        color: #fb923c;
+      }
+
+      .hud-mr12-score .mr12-ct {
+        color: #7dd3fc;
+      }
+
+      .hud-mr12-score .mr12-colon {
+        color: rgba(255, 255, 255, 0.55);
+      }
+
+      #damage-vignette {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 18;
+        opacity: 0;
+        box-shadow: inset 0 0 72px 18px rgba(220, 38, 38, 0.62);
+        transition: opacity 160ms ease-out;
+      }
+
+      #damage-vignette.visible {
+        opacity: 1;
+      }
+
+      #hud-hp-val.low-hp {
+        color: #ff6b6b;
+      }
+
+      #round-banner {
+        position: fixed;
+        left: 50%;
+        top: 24%;
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+        z-index: 25;
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        padding: 12px 26px;
+        border-radius: 10px;
+        background: rgba(12, 16, 24, 0.86);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.52);
+        text-align: center;
+      }
+
+      #round-banner.visible {
+        display: flex;
+      }
+
+      #round-banner.tone-ct {
+        border-color: rgba(125, 211, 252, 0.72);
+      }
+
+      #round-banner.tone-t {
+        border-color: rgba(251, 146, 60, 0.75);
+      }
+
+      #round-banner.tone-halftime {
+        border-color: rgba(240, 184, 64, 0.88);
+      }
+
+      .round-banner-title {
+        font-size: 19px;
+        font-weight: 900;
+        letter-spacing: 1.4px;
+        color: #f8fafc;
+      }
+
+      #round-banner.tone-ct .round-banner-title {
+        color: #7dd3fc;
+      }
+
+      #round-banner.tone-t .round-banner-title {
+        color: #fb923c;
+      }
+
+      #round-banner.tone-halftime .round-banner-title {
+        color: #f0b840;
+      }
+
+      .round-banner-sub {
+        font-size: 12px;
+        font-weight: 600;
+        color: rgba(226, 234, 244, 0.85);
+      }
+
+      #spectator-tag {
+        position: fixed;
+        left: 50%;
+        bottom: 66px;
+        transform: translateX(-50%);
+        pointer-events: none;
+        z-index: 22;
+        display: none;
+        padding: 5px 14px;
+        border-radius: 999px;
+        background: rgba(10, 14, 22, 0.82);
+        border: 1px solid rgba(125, 211, 252, 0.45);
+        color: #e2e8f0;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.9px;
+      }
+
+      #spectator-tag.visible {
+        display: inline-block;
+      }
+
+      /* Skor Tablosu Elendi Göstergesi */
+      .sb-row.is-dead {
+        opacity: 0.58;
+      }
+
+      .sb-dead-tag {
+        display: inline-block;
+        margin-right: 6px;
+        color: #f87171;
+        font-weight: 900;
+        font-size: 11px;
+      }
+
+      /* MR12 Maç Sonu Ekranı */
+      #match-end-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 42;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        background: rgba(6, 9, 15, 0.78);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+        padding: 16px;
+      }
+
+      #match-end-overlay.visible {
+        display: flex;
+      }
+
+      .match-end-card {
+        width: min(400px, 100%);
+        padding: 24px 22px;
+        border-radius: 14px;
+        background: linear-gradient(160deg, rgba(18, 24, 36, 0.96), rgba(10, 14, 22, 0.96));
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 20px 48px rgba(0, 0, 0, 0.65);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        text-align: center;
+      }
+
+      .match-end-map {
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 1.4px;
+        color: rgba(210, 222, 236, 0.68);
+      }
+
+      .match-end-title {
+        margin: 0;
+        font-size: 32px;
+        font-weight: 900;
+        letter-spacing: 3px;
+      }
+
+      .match-end-title.victory {
+        color: #4ade80;
+      }
+
+      .match-end-title.defeat {
+        color: #f87171;
+      }
+
+      .match-end-score {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 22px;
+        font-weight: 900;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .match-end-score .me-t {
+        color: #fb923c;
+      }
+
+      .match-end-score .me-ct {
+        color: #7dd3fc;
+      }
+
+      .match-end-score .me-sep {
+        color: rgba(255, 255, 255, 0.45);
+      }
+
+      .match-end-stats {
+        width: 100%;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+
+      .me-stat {
+        padding: 10px;
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+
+      .me-stat-label {
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.8px;
+        color: rgba(210, 222, 236, 0.65);
+      }
+
+      .me-stat-val {
+        font-size: 18px;
+        font-weight: 900;
+        color: #f8fafc;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .match-end-actions {
+        width: 100%;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin-top: 4px;
+      }
+
+      .match-end-btn {
+        padding: 11px 14px;
+        border-radius: 9px;
+        font-size: 13px;
+        font-weight: 800;
+        cursor: pointer;
+        border: 1px solid transparent;
+      }
+
+      .match-end-btn.primary {
+        background: linear-gradient(135deg, #f0b840, #d98a1b);
+        color: #12161f;
+      }
+
+      .match-end-btn.secondary {
+        background: rgba(255, 255, 255, 0.08);
+        border-color: rgba(255, 255, 255, 0.16);
+        color: #e2e8f0;
+      }
     </style>
   </head>
   <body>
