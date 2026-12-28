@@ -1,21 +1,33 @@
+import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { AudioManager } from './audio/AudioManager';
 import { LobbyMusicPlayer } from './audio/LobbyMusicPlayer';
+import {
+  computePlayerDamage,
+  getSpawnLookTargetForSide,
+  getSpawnPointsForSide,
+} from './bots/BotAI';
+import { BotManager } from './bots/BotManager';
 import { TargetDummyManager } from './combat/TargetDummyManager';
 import { EngineHost } from './core/EngineHost';
 import { ErrorDisplay } from './core/ErrorDisplay';
 import { EventBus } from './core/EventBus';
+import { DEFAULT_MATCH_SETUP, MatchSetupConfig, SideId } from './data/botConfig.data';
 import { DEFAULT_MAP_ID, MapId, getMapById, isMapPlayable } from './data/maps.data';
+import { DEFAULT_PLAYER_CONFIG } from './data/player.data';
 import { GyroController } from './input/GyroController';
 import { InputManager } from './input/InputManager';
 import { KeyboardMouseProvider } from './input/KeyboardMouseProvider';
 import { TouchInputProvider } from './input/TouchInputProvider';
 import { LobbySceneController } from './lobby/LobbySceneController';
-import { ScoreboardState } from './match/ScoreboardState';
+import { MR12MatchState } from './match/MR12MatchState';
+import { LOCAL_PLAYER_ID, ScoreboardState, TeamId } from './match/ScoreboardState';
 import { PlayerController } from './player/PlayerController';
 import { GameSettings, SettingsStore } from './settings/settingsStore';
 import { HudLayoutEditor } from './ui/HudLayoutEditor';
 import { LandscapeGuardOverlay, requestLandscapeFullscreen } from './ui/LandscapeGuardOverlay';
 import { LobbyOverlay } from './ui/LobbyOverlay';
+import { MatchEndOverlay } from './ui/MatchEndOverlay';
 import { MobileControlsOverlay } from './ui/MobileControlsOverlay';
 import { ScoreboardOverlay } from './ui/ScoreboardOverlay';
 import { SettingsOverlay } from './ui/SettingsOverlay';
@@ -23,6 +35,10 @@ import { ShootingController } from './weapons/ShootingController';
 import { DesertMapBuilder } from './world/DesertMapBuilder';
 
 type AppMode = 'lobby' | 'playing';
+
+function sideToScoreboardTeam(side: SideId): TeamId {
+  return side === 'CT' ? 'alpha' : 'bravo';
+}
 
 function formatErrorDetail(error: unknown): string {
   if (error instanceof Error) {
@@ -60,15 +76,18 @@ function bootstrap(): void {
   let host: EngineHost | null = null;
   let desertMap: DesertMapBuilder | null = null;
   let dummies: TargetDummyManager | null = null;
+  let botManager: BotManager | null = null;
   let audio: AudioManager | null = null;
   let lobbyMusic: LobbyMusicPlayer | null = null;
   let lobbyScene: LobbySceneController | null = null;
   let lobbyOverlay: LobbyOverlay | null = null;
+  let matchEndOverlay: MatchEndOverlay | null = null;
   let scoreboardOverlay: ScoreboardOverlay | null = null;
   let controlsOverlay: MobileControlsOverlay | null = null;
   let settingsOverlay: SettingsOverlay | null = null;
   let hudLayoutEditor: HudLayoutEditor | null = null;
   let landscapeGuard: LandscapeGuardOverlay | null = null;
+  let spectatorCamera: FreeCamera | null = null;
   let unsubscribeSettings: (() => void) | null = null;
   let inputManager: InputManager | null = null;
   let gyroController: GyroController | null = null;
@@ -93,12 +112,16 @@ function bootstrap(): void {
     hudLayoutEditor = null;
     landscapeGuard?.dispose();
     landscapeGuard = null;
+    matchEndOverlay?.dispose();
+    matchEndOverlay = null;
     scoreboardOverlay?.dispose();
     scoreboardOverlay = null;
     lobbyOverlay?.dispose();
     lobbyOverlay = null;
     lobbyScene?.dispose();
     lobbyScene = null;
+    spectatorCamera?.dispose();
+    spectatorCamera = null;
     settingsOverlay?.dispose();
     settingsOverlay = null;
     shooting?.dispose();
@@ -109,6 +132,8 @@ function bootstrap(): void {
     inputManager = null;
     controlsOverlay?.dispose();
     controlsOverlay = null;
+    botManager?.dispose();
+    botManager = null;
     lobbyMusic?.dispose();
     lobbyMusic = null;
     audio?.dispose();
@@ -220,9 +245,44 @@ function bootstrap(): void {
     applyAllSettings(settingsStore.get());
     unsubscribeSettings = settingsStore.subscribe(applyAllSettings);
 
+    const mr12Match = new MR12MatchState('CT');
+    let activeMapId: MapId = DEFAULT_MAP_ID;
+    let activeMatchSetup: MatchSetupConfig = { ...DEFAULT_MATCH_SETUP };
+    let mr12Active = false;
+    let playerHp = 100;
+    let playerArmor = 100;
+    let spectating = false;
+    let spectatedBotId: string | null = null;
+    let activeBotIds: string[] = [];
+
+    spectatorCamera = new FreeCamera('mr12-spectator-camera', new Vector3(0, 4, 0), host.scene);
+    spectatorCamera.inputs.clear();
+    spectatorCamera.minZ = 0.1;
+    spectatorCamera.maxZ = 380;
+    const spectatorLookVec = new Vector3();
+
+    const exitPointerLockSafe = (): void => {
+      if (typeof document !== 'undefined' && document.pointerLockElement) {
+        try {
+          document.exitPointerLock?.();
+        } catch {
+          // Desteklenmeyen ortamlarda sessizce geç
+        }
+      }
+    };
+
     const syncGameplayPaused = (): void => {
+      const mr12Snap = mr12Match.getSnapshot();
+      const mr12BlocksInput =
+        mr12Active &&
+        (mr12Snap.phase === 'freeze' ||
+          mr12Snap.phase === 'halftime' ||
+          mr12Snap.phase === 'match_end' ||
+          playerHp <= 0);
       const paused = Boolean(
         appMode !== 'playing' ||
+          mr12BlocksInput ||
+          matchEndOverlay?.isVisible() ||
           settingsOverlay?.isOpen() ||
           hudLayoutEditor?.isActive() ||
           landscapeGuard?.isBlocking(),
@@ -232,16 +292,134 @@ function bootstrap(): void {
       gyroController?.setPaused(paused);
     };
 
-    const enterLobby = (): void => {
-      appMode = 'lobby';
-      scoreboardOverlay?.close();
-      if (typeof document !== 'undefined' && document.pointerLockElement) {
-        try {
-          document.exitPointerLock?.();
-        } catch {
-          // Desteklenmeyen ortamlarda sessizce geç
+    const spawnPlayerAtSide = (side: SideId | null): void => {
+      playerHp = 100;
+      playerArmor = 100;
+      spectating = false;
+      spectatedBotId = null;
+      controlsOverlay?.setSpectatorLabel(null);
+      controlsOverlay?.updatePlayerVitals(playerHp, playerArmor);
+      scoreboardState.setParticipantAlive(LOCAL_PLAYER_ID, true);
+
+      if (host && player) {
+        host.scene.activeCamera = player.camera;
+      }
+
+      if (side) {
+        const spawns = getSpawnPointsForSide(side);
+        const pSpawn = spawns[0]!;
+        const look = getSpawnLookTargetForSide(side);
+        player?.camera.position.set(pSpawn.x, DEFAULT_PLAYER_CONFIG.standingEyeHeight, pSpawn.z);
+        player?.camera.setTarget(new Vector3(look.x, look.y, look.z));
+      } else {
+        const sp = DEFAULT_PLAYER_CONFIG.spawnPosition;
+        const tgt = DEFAULT_PLAYER_CONFIG.spawnTarget;
+        player?.camera.position.set(sp.x, sp.y, sp.z);
+        player?.camera.setTarget(new Vector3(tgt.x, tgt.y, tgt.z));
+      }
+    };
+
+    const syncScoreboardMr12Meta = (): void => {
+      if (!mr12Active) {
+        scoreboardState.resetTeamMeta();
+        return;
+      }
+      const snap = mr12Match.getSnapshot();
+      scoreboardState.setTeamMeta(
+        {
+          alpha: 'CT · ANTİ-TERÖRİST',
+          bravo: 'T · TERÖRİST',
+        },
+        {
+          alpha: snap.scoreCT,
+          bravo: snap.scoreT,
+        },
+      );
+    };
+
+    const beginMr12Round = (sidesSwapped: boolean): void => {
+      const snap = mr12Match.getSnapshot();
+      spawnPlayerAtSide(snap.playerSide);
+      scoreboardState.setParticipantTeam(LOCAL_PLAYER_ID, sideToScoreboardTeam(snap.playerSide));
+
+      if (botManager) {
+        const roster = botManager.resetForNewRound(snap.playerSide);
+        for (const bot of roster) {
+          scoreboardState.setParticipantTeam(bot.id, sideToScoreboardTeam(bot.side));
+          scoreboardState.setParticipantAlive(bot.id, true);
         }
       }
+
+      syncScoreboardMr12Meta();
+      controlsOverlay?.updateMr12TopHud(snap.scoreT, snap.scoreCT, snap.phaseTimer);
+      controlsOverlay?.showRoundBanner(
+        sidesSwapped ? `TARAF DEĞİŞİMİ · ROUND ${snap.roundNumber}` : `ROUND ${snap.roundNumber}`,
+        `Tarafın: ${snap.playerSide} · Hazırlan`,
+        sidesSwapped ? 'halftime' : snap.playerSide === 'CT' ? 'ct' : 't',
+      );
+      syncGameplayPaused();
+    };
+
+    botManager = new BotManager({
+      scene: host.scene,
+      audio,
+      onKill: (killerId, victimId, isHeadshot) => {
+        scoreboardState.recordKill(killerId, victimId, isHeadshot ? 150 : 100);
+      },
+      onBotAliveChanged: (botId, alive) => {
+        scoreboardState.setParticipantAlive(botId, alive);
+      },
+      onPlayerDamaged: (attackerBotId, _attackerBotName, damage) => {
+        if (!mr12Active || appMode !== 'playing' || playerHp <= 0) {
+          return;
+        }
+        const snap = mr12Match.getSnapshot();
+        if (snap.phase !== 'live') {
+          return;
+        }
+        const dmgResult = computePlayerDamage(damage, playerHp, playerArmor);
+        playerHp = dmgResult.nextHp;
+        playerArmor = dmgResult.nextArmor;
+        controlsOverlay?.updatePlayerVitals(playerHp, playerArmor);
+        controlsOverlay?.triggerDamageFlash();
+        audio?.playHit(false);
+
+        if (dmgResult.eliminated) {
+          scoreboardState.recordKill(attackerBotId, LOCAL_PLAYER_ID, 100);
+          scoreboardState.setParticipantAlive(LOCAL_PLAYER_ID, false);
+          spectating = true;
+          spectatedBotId = null;
+          syncGameplayPaused();
+        }
+      },
+    });
+
+    dummies.setExternalTargetHandler((targetId, hitZone, damage) =>
+      botManager
+        ? botManager.applyPlayerShotDamage(targetId, hitZone, damage, LOCAL_PLAYER_ID)
+        : null,
+    );
+
+    const clearScoreboardBots = (): void => {
+      for (const id of activeBotIds) {
+        scoreboardState.removeParticipant(id);
+      }
+      activeBotIds = [];
+    };
+
+    const enterLobby = (): void => {
+      appMode = 'lobby';
+      mr12Active = false;
+      spectating = false;
+      spectatedBotId = null;
+      botManager?.stopMatch();
+      clearScoreboardBots();
+      scoreboardState.resetTeamMeta();
+      dummies?.setVisible(true);
+      matchEndOverlay?.hide();
+      scoreboardOverlay?.close();
+      controlsOverlay?.setMr12HudActive(false);
+      exitPointerLockSafe();
       controlsOverlay?.setVisible(false);
       settingsOverlay?.setInMatch(false);
       lobbyScene?.setActive(true);
@@ -250,14 +428,21 @@ function bootstrap(): void {
       syncGameplayPaused();
     };
 
-    const startSelectedMap = (mapId: MapId): void => {
+    const startSelectedMap = (mapId: MapId, matchSetup: MatchSetupConfig): void => {
       if (!isMapPlayable(mapId)) {
         return;
       }
+      activeMapId = mapId;
+      activeMatchSetup = { ...matchSetup };
       const mapEntry = getMapById(mapId);
       if (mapEntry) {
         scoreboardState.setMapName(mapEntry.name);
       }
+
+      matchEndOverlay?.hide();
+      clearScoreboardBots();
+      scoreboardState.resetMatch();
+
       appMode = 'playing';
       lobbyMusic?.setLobbyActive(false);
       audio?.unlock();
@@ -265,14 +450,56 @@ function bootstrap(): void {
       lobbyScene?.setActive(false, player?.camera);
       controlsOverlay?.setVisible(true);
       settingsOverlay?.setInMatch(true);
-      syncGameplayPaused();
+
+      if (matchSetup.mode === 'bots_mr12' && botManager) {
+        mr12Active = true;
+        dummies?.setVisible(false);
+        controlsOverlay?.setMr12HudActive(true);
+        mr12Match.reset(matchSetup.startingSide);
+
+        const roster = botManager.startMatch(
+          matchSetup.teamSize,
+          matchSetup.difficulty,
+          matchSetup.startingSide,
+        );
+        activeBotIds = roster.map((b) => b.id);
+        for (const bot of roster) {
+          scoreboardState.addParticipant({
+            id: bot.id,
+            name: bot.name,
+            team: sideToScoreboardTeam(bot.side),
+            isBot: true,
+          });
+        }
+        beginMr12Round(false);
+      } else {
+        mr12Active = false;
+        botManager?.stopMatch();
+        dummies?.setVisible(true);
+        scoreboardState.setParticipantTeam(LOCAL_PLAYER_ID, 'alpha');
+        scoreboardState.resetTeamMeta();
+        controlsOverlay?.setMr12HudActive(false);
+        spawnPlayerAtSide(null);
+        syncGameplayPaused();
+      }
     };
+
+    matchEndOverlay = new MatchEndOverlay({
+      container: document.body,
+      onPlayAgain: () => {
+        startSelectedMap(activeMapId, activeMatchSetup);
+      },
+      onReturnToLobby: () => {
+        enterLobby();
+      },
+    });
 
     scoreboardOverlay = new ScoreboardOverlay({
       state: scoreboardState,
       container: document.body,
       canOpenWithTab: () =>
         appMode === 'playing' &&
+        !matchEndOverlay?.isVisible() &&
         !settingsOverlay?.isOpen() &&
         !hudLayoutEditor?.isActive() &&
         !landscapeGuard?.isBlocking(),
@@ -283,8 +510,8 @@ function bootstrap(): void {
       initialMapId: DEFAULT_MAP_ID,
       initialMusicEnabled:
         settingsStore.get().audio.lobbyMusicEnabled && !settingsStore.get().audio.muted,
-      onPlay: (mapId) => {
-        startSelectedMap(mapId);
+      onPlay: (mapId, matchSetup) => {
+        startSelectedMap(mapId, matchSetup);
       },
       onOpenSettings: () => {
         settingsOverlay?.setOpen(true);
@@ -329,7 +556,12 @@ function bootstrap(): void {
         syncGameplayPaused();
       },
       onResume: () => {
-        if (appMode === 'playing' && !isTouchDevice && !hudLayoutEditor?.isActive()) {
+        if (
+          appMode === 'playing' &&
+          !isTouchDevice &&
+          !hudLayoutEditor?.isActive() &&
+          !matchEndOverlay?.isVisible()
+        ) {
           keyboardMouse.requestPointerLock();
         }
       },
@@ -337,8 +569,8 @@ function bootstrap(): void {
         enterLobby();
       },
       onOpenHudEditor: () => {
-        if (appMode !== 'playing') {
-          startSelectedMap(lobbyOverlay?.getSelectedMapId() ?? DEFAULT_MAP_ID);
+        if (appMode !== 'playing' && lobbyOverlay) {
+          startSelectedMap(lobbyOverlay.getSelectedMapId(), lobbyOverlay.getMatchSetup());
         }
         hudLayoutEditor?.open();
       },
@@ -372,11 +604,105 @@ function bootstrap(): void {
       if (
         settingsOverlay?.isOpen() ||
         hudLayoutEditor?.isActive() ||
-        landscapeGuard?.isBlocking()
+        landscapeGuard?.isBlocking() ||
+        matchEndOverlay?.isVisible()
       ) {
         inputManager?.endFrame();
         return;
       }
+
+      if (mr12Active && botManager && player && host) {
+        const alive = botManager.getAliveCounts(playerHp > 0);
+        const matchEvent = mr12Match.update(deltaSeconds, alive);
+        const snap = mr12Match.getSnapshot();
+        controlsOverlay?.updateMr12TopHud(snap.scoreT, snap.scoreCT, snap.phaseTimer);
+
+        if (matchEvent.roundLive) {
+          controlsOverlay?.hideRoundBanner();
+          syncGameplayPaused();
+        }
+        if (matchEvent.roundEnded) {
+          syncScoreboardMr12Meta();
+          const winSide = matchEvent.roundEnded.winnerSide;
+          const reasonLabel =
+            matchEvent.roundEnded.reason === 'timeout' ? 'Süre doldu' : 'Tüm rakipler elendi';
+          controlsOverlay?.showRoundBanner(
+            `${winSide} KAZANDI`,
+            `${reasonLabel} · T ${snap.scoreT} : ${snap.scoreCT} CT`,
+            winSide === 'CT' ? 'ct' : 't',
+          );
+        }
+        if (matchEvent.halftimeStarted) {
+          controlsOverlay?.showRoundBanner(
+            'DEVRE ARASI',
+            'Taraf Değişimi · T ⇄ CT',
+            'halftime',
+          );
+          syncGameplayPaused();
+        }
+        if (matchEvent.roundStarted) {
+          beginMr12Round(Boolean(matchEvent.sidesSwapped));
+        }
+        if (matchEvent.matchEnded) {
+          controlsOverlay?.hideRoundBanner();
+          controlsOverlay?.setSpectatorLabel(null);
+          exitPointerLockSafe();
+          const localStats = scoreboardState.getParticipant(LOCAL_PLAYER_ID);
+          matchEndOverlay?.show({
+            playerWon: matchEvent.matchEnded.playerWon,
+            scoreT: snap.scoreT,
+            scoreCT: snap.scoreCT,
+            kills: localStats?.kills ?? 0,
+            deaths: localStats?.deaths ?? 0,
+            score: localStats?.score ?? 0,
+            mapName: scoreboardState.getMapName(),
+          });
+          syncGameplayPaused();
+          inputManager?.endFrame();
+          return;
+        }
+
+        const allowPlayerControl = snap.phase === 'live' && playerHp > 0;
+        if (allowPlayerControl) {
+          player.update(deltaSeconds);
+          if (gyroController && shooting) {
+            const isScoped = shooting.weaponSystem.getScopeLevel() > 0;
+            const gyroDelta = gyroController.consumeLookDelta(isScoped);
+            if (gyroDelta.yawRad !== 0 || gyroDelta.pitchRad !== 0) {
+              player.applyExternalLookDeltaRadians(gyroDelta.yawRad, gyroDelta.pitchRad);
+            }
+          }
+          shooting?.update(deltaSeconds);
+        } else {
+          controlsOverlay?.update(deltaSeconds);
+          if (spectating && spectatorCamera) {
+            const target = botManager.getSpectateTarget(spectatedBotId);
+            if (target) {
+              spectatedBotId = target.id;
+              const backX = -Math.sin(target.yaw) * 3.1;
+              const backZ = -Math.cos(target.yaw) * 3.1;
+              spectatorCamera.position.set(target.x + backX, 2.55, target.z + backZ);
+              spectatorLookVec.set(
+                target.x + Math.sin(target.yaw) * 6,
+                1.5,
+                target.z + Math.cos(target.yaw) * 6,
+              );
+              spectatorCamera.setTarget(spectatorLookVec);
+              host.scene.activeCamera = spectatorCamera;
+              controlsOverlay?.setSpectatorLabel(target.name);
+            } else {
+              controlsOverlay?.setSpectatorLabel(null);
+            }
+          }
+        }
+
+        const isBotFrozen = snap.phase === 'freeze' || snap.phase === 'halftime';
+        botManager.update(deltaSeconds, player.camera.position, playerHp > 0, isBotFrozen);
+        inputManager?.endFrame();
+        return;
+      }
+
+      // Poligon modu (mevcut akış korunur)
       player?.update(deltaSeconds);
       if (gyroController && shooting) {
         const isScoped = shooting.weaponSystem.getScopeLevel() > 0;

@@ -1,4 +1,4 @@
-import { ScoreboardEntry, ScoreboardState, TEAM_LABELS, TeamId } from '../match/ScoreboardState';
+import { ScoreboardEntry, ScoreboardState, TeamId } from '../match/ScoreboardState';
 
 export interface ScoreboardOverlayOptions {
   state: ScoreboardState;
@@ -178,13 +178,25 @@ export class ScoreboardOverlay {
 
   private renderTeamTable(team: TeamId, entries: readonly ScoreboardEntry[]): string {
     const teamClass = team === 'alpha' ? 'team-alpha' : 'team-bravo';
+    const label = this.state.getTeamLabel(team);
+    const teamScore = this.state.getTeamScore(team);
+    const metaText =
+      teamScore !== null ? `Skor ${teamScore} · ${entries.length} Oyuncu` : `${entries.length} Oyuncu`;
+
     const rows = entries
       .map((entry) => {
-        const rowClass = entry.isLocalPlayer ? 'sb-row is-local' : 'sb-row';
+        const classes = ['sb-row'];
+        if (entry.isLocalPlayer) {
+          classes.push('is-local');
+        }
+        if (!entry.alive) {
+          classes.push('is-dead');
+        }
         const botBadge = entry.isBot ? '<span class="sb-bot-tag">BOT</span>' : '';
+        const deadBadge = !entry.alive ? '<span class="sb-dead-tag">✕</span>' : '';
         return `
-          <tr class="${rowClass}">
-            <td class="sb-col-name">${escapeHtml(entry.name)}${botBadge}</td>
+          <tr class="${classes.join(' ')}">
+            <td class="sb-col-name">${deadBadge}${escapeHtml(entry.name)}${botBadge}</td>
             <td class="sb-col-num">${entry.kills}</td>
             <td class="sb-col-num">${entry.deaths}</td>
             <td class="sb-col-score">${entry.score}</td>
@@ -196,8 +208,8 @@ export class ScoreboardOverlay {
     return `
       <div class="sb-team-block ${teamClass}">
         <div class="sb-team-head">
-          <span>${TEAM_LABELS[team]}</span>
-          <span class="sb-team-count">${entries.length} Oyuncu</span>
+          <span>${escapeHtml(label)}</span>
+          <span class="sb-team-count">${metaText}</span>
         </div>
         <table class="sb-table">
           <thead>

@@ -57,6 +57,8 @@ export class ScoreboardState {
   private readonly participants = new Map<string, ScoreboardEntry>();
   private readonly listeners = new Set<(entries: readonly ScoreboardEntry[]) => void>();
   private mapName: string;
+  private teamLabels: Record<TeamId, string> = { ...TEAM_LABELS };
+  private teamScores: Record<TeamId, number | null> = { alpha: null, bravo: null };
 
   constructor(localPlayerName: string = 'Operatör', initialMapName: string = 'Kumkale') {
     this.mapName = initialMapName;
@@ -83,6 +85,63 @@ export class ScoreboardState {
       return;
     }
     this.mapName = trimmed;
+    this.notify();
+  }
+
+  public getTeamLabel(team: TeamId): string {
+    return this.teamLabels[team];
+  }
+
+  public getTeamScore(team: TeamId): number | null {
+    return this.teamScores[team];
+  }
+
+  public setTeamMeta(
+    labels: Partial<Record<TeamId, string>>,
+    scores?: Partial<Record<TeamId, number | null>>,
+  ): void {
+    if (labels.alpha !== undefined) {
+      this.teamLabels.alpha = labels.alpha;
+    }
+    if (labels.bravo !== undefined) {
+      this.teamLabels.bravo = labels.bravo;
+    }
+    if (scores) {
+      if (scores.alpha !== undefined) {
+        this.teamScores.alpha = scores.alpha;
+      }
+      if (scores.bravo !== undefined) {
+        this.teamScores.bravo = scores.bravo;
+      }
+    }
+    this.notify();
+  }
+
+  public resetTeamMeta(): void {
+    this.teamLabels = { ...TEAM_LABELS };
+    this.teamScores = { alpha: null, bravo: null };
+    this.notify();
+  }
+
+  public getParticipant(id: string): ScoreboardEntry | undefined {
+    return this.participants.get(id);
+  }
+
+  public setParticipantTeam(id: string, team: TeamId): void {
+    const entry = this.participants.get(id);
+    if (!entry || entry.team === team) {
+      return;
+    }
+    this.participants.set(id, { ...entry, team });
+    this.notify();
+  }
+
+  public setParticipantAlive(id: string, alive: boolean): void {
+    const entry = this.participants.get(id);
+    if (!entry || entry.alive === alive) {
+      return;
+    }
+    this.participants.set(id, { ...entry, alive });
     this.notify();
   }
 
